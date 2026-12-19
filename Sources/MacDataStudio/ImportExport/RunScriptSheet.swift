@@ -31,12 +31,12 @@ final class ScriptJob: Identifiable {
                 let conn = try await DBConnection(config)
                 do {
                     // shortcut: whole script read into memory, stream it if multi-GB dumps matter
-                    let sql = try String(contentsOf: url, encoding: .utf8)
+                    let sql = try await Task.detached { try String(contentsOf: url, encoding: .utf8) }.value
                     if !db.isEmpty { _ = try await conn.execute("USE " + quoteIdentifier(db)) }
-                    try await Importer.runScript(sql, on: conn) { d, t in
+                    let n = try await Importer.runScript(sql, on: conn) { d, t in
                         Task { @MainActor in self?.done = d; self?.total = t }
                     }
-                    message = "Ran \(self?.total ?? 0) statements."
+                    message = "Ran \(n) statements."
                 } catch is CancellationError {
                     message = "Cancelled after \(self?.done ?? 0) of \(self?.total ?? 0) statements. Statements already run are not rolled back."
                 } catch let e as ScriptError {

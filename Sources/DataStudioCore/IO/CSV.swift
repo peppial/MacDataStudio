@@ -25,9 +25,11 @@ public struct CSVReader: Sequence, Sendable {
     private let state: State
     private let headerRow: [String]?
 
-    public init(url: URL, options: CSVOptions) throws {
+    public init(url: URL, options: CSVOptions) throws { try self.init(handle: FileHandle(forReadingFrom: url), options: options) }
+
+    init(handle: FileHandle, options: CSVOptions) throws {
         guard let d = options.delimiter.asciiValue else { throw CSVParseError(row: 0, message: "Delimiter must be an ASCII character") }
-        let st = State(handle: try FileHandle(forReadingFrom: url), delimiter: d, options: options)
+        let st = State(handle: handle, delimiter: d, options: options)
         state = st
         if options.hasHeader, let h = try st.readRow() {
             headerRow = h.map { if case .text(let s) = $0 { s } else { "" } }
@@ -44,7 +46,7 @@ public struct CSVReader: Sequence, Sendable {
         let state: State
         public mutating func next() -> [Value]? {
             guard state.error == nil else { return nil }
-            do { return try state.readRow() } catch let e as CSVParseError { state.error = e; return nil } catch { return nil }
+            do { return try state.readRow() } catch let e as CSVParseError { state.error = e; return nil } catch { state.error = CSVParseError(row: state.row, message: error.localizedDescription); return nil }
         }
     }
 
@@ -52,6 +54,7 @@ public struct CSVReader: Sequence, Sendable {
         let handle: FileHandle, delim: UInt8, options: CSVOptions
         var buf: [UInt8] = [], pos = 0, eof = false, started = false
         var row = 0
+        var ioError: String?
         var error: CSVParseError?
 
         init(handle: FileHandle, delimiter: UInt8, options: CSVOptions) { self.handle = handle; delim = delimiter; self.options = options }
@@ -59,7 +62,8 @@ public struct CSVReader: Sequence, Sendable {
 
         private func fill() -> Bool {
             guard !eof else { return false }
-            let d = (try? handle.read(upToCount: 1 << 16)) ?? Data()
+            let d: Data
+            do { d = try handle.read(upToCount: 1 << 16) ?? Data() } catch { ioError = "Read failed: \(error.localizedDescription)"; eof = true; return false }
             if d.isEmpty { eof = true; return false }
             buf = Array(d); pos = 0
             if !started {
@@ -73,7 +77,10 @@ public struct CSVReader: Sequence, Sendable {
 
         func readRow() throws -> [Value]? {
             while let b = peek(), b == 0x0A || b == 0x0D { pos += 1 } // blank lines
-            guard peek() != nil else { return nil }
+            guard peek() != nil else {
+                if let m = ioError { throw CSVParseError(row: row + 1, message: m) }
+                return nil
+            }
             row += 1
             var fields: [Value] = [], cur: [UInt8] = []
             var inQuotes = false, quoted = false
@@ -89,6 +96,7 @@ public struct CSVReader: Sequence, Sendable {
             }
             while true {
                 guard let b = next() else {
+                    if let m = ioError { throw CSVParseError(row: row, message: m) }
                     if inQuotes { throw CSVParseError(row: row, message: "Unterminated quoted field") }
                     try finish(); return fields
                 }
@@ -98,6 +106,7 @@ public struct CSVReader: Sequence, Sendable {
                 else if b == delim { try finish() }
                 else if b == 0x0A { try finish(); return fields }
                 else if b == 0x0D { if peek() == 0x0A { pos += 1 }; try finish(); return fields }
+                else if quoted { throw CSVParseError(row: row, message: "Unexpected character after closing quote") }
                 else { cur.append(b) }
             }
         }

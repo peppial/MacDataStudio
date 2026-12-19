@@ -52,6 +52,20 @@ struct CSVParserTests {
         let big = String(repeating: "é🙂", count: 50_000)
         #expect(try parse("a\n\(big)\n").rows == [[t(big)]])
     }
+    @Test func junkAfterClosingQuote() throws {
+        #expect(try parse("a\n\"abc\"def\n").error?.row == 1)
+        #expect(try parse("a,b\n\"abc\",x\n").error == nil)
+    }
+    @Test func readFailureIsAnError() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID().uuidString).csv")
+        try Data("a\n1\n".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let h = try FileHandle(forReadingFrom: url)
+        try h.close()
+        let r = try CSVReader(handle: h, options: CSVOptions(hasHeader: false))
+        #expect(Array(r).isEmpty)
+        #expect(r.error?.message.hasPrefix("Read failed") == true)
+    }
     @Test func unterminatedQuote() throws {
         #expect(try parse("a\n\"oops\n").error?.row == 1)
     }

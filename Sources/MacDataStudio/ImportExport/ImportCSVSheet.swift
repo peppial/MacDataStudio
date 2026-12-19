@@ -64,8 +64,8 @@ final class ImportJob: Identifiable {
                 }
                 message = "Imported \(n.formatted()) rows."
             } catch is CancellationError {
-                message = "Cancelled. Nothing was imported."
-            } catch { message = ConnectionSession.describe(error) + "\nNothing was imported."; failed = true }
+                message = "Cancelled. The import was rolled back. Tables that don't support transactions (e.g. MyISAM) keep rows already inserted."
+            } catch { message = ConnectionSession.describe(error) + "\nThe import was rolled back. Tables that don't support transactions (e.g. MyISAM) keep rows already inserted."; failed = true }
             await conn.close()
             self?.stage = .done(message, failed: failed)
         }

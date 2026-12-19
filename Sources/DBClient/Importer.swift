@@ -54,6 +54,7 @@ public enum Importer {
             }
             if let e = r.error { throw ImportError(row: e.row, message: e.message) }
             try await flush()
+            try Task.checkCancellation()
             _ = try await conn.execute("COMMIT")
             return total
         } catch {
@@ -63,7 +64,8 @@ public enum Importer {
     }
 
     /// Runs each statement in order on `conn`; no rollback (scripts may contain DDL).
-    public static func runScript(_ sql: String, on conn: DBConnection, progress: @Sendable (Int, Int) -> Void) async throws {
+    @discardableResult
+    public static func runScript(_ sql: String, on conn: DBConnection, progress: @Sendable (Int, Int) -> Void) async throws -> Int {
         // shortcut: whole script read into memory, stream it if multi-GB dumps matter
         let u = Array(sql.utf16)
         let ranges = runnableStatementRanges(sql)
@@ -75,5 +77,6 @@ public enum Importer {
             catch let e as DBError { throw ScriptError(index: i, statement: stmt, underlying: e) }
             progress(i + 1, ranges.count)
         }
+        return ranges.count
     }
 }
