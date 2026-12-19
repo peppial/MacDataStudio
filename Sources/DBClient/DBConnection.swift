@@ -43,7 +43,8 @@ public actor DBConnection {
         // Connector/C 3.4 turns TLS and certificate verification on by default: set both every time.
         mysql_options(db, MYSQL_OPT_SSL_ENFORCE, &enforce)
         mysql_options(db, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify)
-        if c.ssl == .verifyCA { mysql_ssl_set(db, c.keyPath, c.certPath, c.caPath, nil, nil) }
+        // Client cert/key also apply to `.required` (mutual TLS without verifying the server).
+        if c.ssl != .off { mysql_ssl_set(db, c.keyPath, c.certPath, c.caPath, nil, nil) }
         let flags = UInt(CLIENT_FOUND_ROWS) | UInt(CLIENT_MULTI_RESULTS)
         guard mysql_real_connect(db, c.host, c.user, c.password, c.database, UInt32(c.port), nil, flags) != nil else {
             throw error(db)

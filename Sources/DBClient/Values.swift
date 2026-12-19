@@ -8,7 +8,7 @@ public struct ConnectConfig: Sendable {
     public var password: String
     public var database: String?
     public var ssl: SSLMode
-    /// CA certificate file, client certificate file and client key file (used with `.verifyCA`).
+    /// CA certificate file (checked only with `.verifyCA`), client certificate and key files (any TLS mode).
     public var caPath, certPath, keyPath: String?
 
     public init(host: String, port: Int, user: String, password: String, database: String?, ssl: SSLMode,
