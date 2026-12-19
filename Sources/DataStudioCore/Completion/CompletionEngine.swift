@@ -76,7 +76,8 @@ public struct CompletionEngine: Sendable {
         // Text before and after the cursor are tokenized separately so a half-typed `quote doesn't swallow the rest.
         var before = tokenize(String(decoding: u[lo..<cursor], as: UTF16.self))
         if let semi = before.lastIndex(where: { $0.kind == .semicolon }) { before.removeSubrange(...semi) }
-        let after = tokenize(String(decoding: u[cursor..<hi], as: UTF16.self))
+        var after = tokenize(String(decoding: u[cursor..<hi], as: UTF16.self))
+        if let semi = after.firstIndex(where: { $0.kind == .semicolon }) { after.removeSubrange(semi...) }
 
         var prefix = ""
         var replaceStart = cursor
@@ -118,6 +119,9 @@ public struct CompletionEngine: Sendable {
             } else if aliased == nil, let db = databases[ql] {
                 groups = [db.items]
             }
+        } else if let w = sig.last.map(Self.upper), w == "GROUP" || w == "ORDER" {
+            let by = Candidate(item: CompletionItem(label: "BY", insertText: "BY", kind: .keyword, detail: ""), lower: "by")
+            groups = [[by], keywordItems]
         } else if Self.isTableContext(sig) {
             groups = [currentDatabase.flatMap { databases[$0]?.items } ?? []]
             let p = prefix.lowercased()
@@ -178,6 +182,8 @@ public struct CompletionEngine: Sendable {
     private static func lastClause(_ sig: [Token]) -> String? {
         for i in sig.indices.reversed() where sig[i].kind == .word && (i == 0 || sig[i - 1].kind != .dot) {
             let w = sig[i].text.uppercased()
+            // ON DUPLICATE KEY UPDATE assigns columns of the INSERT's table.
+            if w == "UPDATE", i >= 2, upper(sig[i - 2]) == "DUPLICATE", upper(sig[i - 1]) == "KEY" { return "SET" }
             if tableClauses.contains(w) || columnClauses.contains(w) { return w }
         }
         return nil

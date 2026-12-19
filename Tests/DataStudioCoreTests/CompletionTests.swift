@@ -84,6 +84,9 @@ private func complete(_ s: String, flavor: ServerFlavor = .mysql) -> [String] { 
         let r = run("SELECT '🙂', u.| FROM users u")
         #expect(r.replaceRange == 15..<15)
         #expect(r.items.map(\.label) == ["id", "name", "email"])
+        let p = run("SELECT '🙂', na| FROM users")
+        #expect(p.items.first?.label == "name")
+        #expect(p.replaceRange == 13..<15)
     }
 
     @Test func insideStringOrComment() {
@@ -92,9 +95,31 @@ private func complete(_ s: String, flavor: ServerFlavor = .mysql) -> [String] { 
         #expect(complete("SELECT * FROM users /* us| */").isEmpty)
     }
 
+    @Test func onDuplicateKeyUpdate() {
+        let a = run("INSERT INTO users (id,email) VALUES (1,'x') ON DUPLICATE KEY UPDATE em|").items
+        #expect(a.first?.label == "email" && a.first?.kind == .column)
+        #expect(!a.contains { $0.kind == .table })
+        #expect(complete("INSERT INTO users (id,email) VALUES (1,'x') ON DUPLICATE KEY UPDATE email = 'y', na|").first == "name")
+        #expect(complete("UPDATE us|").first == "users")
+    }
+
+    @Test func laterStatementAliasDoesNotLeak() {
+        #expect(complete("SELECT x.`na|; SELECT * FROM users x").isEmpty)
+        #expect(complete("SELECT x.na|; SELECT * FROM users x").isEmpty)
+    }
+
+    @Test func groupOrderOfferBY() {
+        #expect(complete("SELECT * FROM users GROUP B|").first == "BY")
+        #expect(complete("SELECT * FROM users ORDER B|").first == "BY")
+        let r = run("SELECT * FROM users ORDER |").items
+        #expect(r.first?.label == "BY")
+        #expect(r.allSatisfy { $0.kind == .keyword })
+    }
+
     @Test func flavor() {
-        #expect(!complete("RETUR|", flavor: .mysql).contains("RETURNING"))
-        #expect(complete("RETUR|", flavor: .mariadb).first == "RETURNING")
+        let my = complete("RETUR|", flavor: .mysql)
+        #expect(my.contains("RETURN") && my.contains("RETURNS") && !my.contains("RETURNING"))
+        #expect(complete("RETUR|", flavor: .mariadb).contains("RETURNING"))
     }
 
     @Test func halfTypedSQL() {

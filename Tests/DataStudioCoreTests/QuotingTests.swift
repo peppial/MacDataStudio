@@ -11,5 +11,6 @@ import Testing
         #expect(identifierForInsert("my col") == "`my col`")
         #expect(identifierForInsert("1abc") == "`1abc`")
         #expect(identifierForInsert("") == "``")
+        for w in ["manual", "parallel", "qualify", "tablesample"] { #expect(identifierForInsert(w) == "`\(w)`") }
     }
 }
