@@ -155,19 +155,14 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
 ## Review process (decided with the user)
 
 After each implementation task, before moving on, the task's diff is reviewed by
-**GitHub Copilot CLI** (installed locally, v1.0.117) as an independent reviewer,
-running read-only:
-
-```sh
-copilot -s --no-ask-user \
-  --allow-tool='shell(git diff:*)' --allow-tool='shell(git show:*)' --allow-tool='shell(git log:*)' \
-  --deny-tool='write' \
-  -p "Review the changes in git diff <BASE_SHA>..HEAD in this repo (a native macOS MySQL/MariaDB client; design in docs/superpowers/specs/2026-12-19-datastudio-design.md). Report only real problems: bugs, crashes, data-loss or SQL-injection risks, threading issues, and departures from the design. For each: file:line, the problem, a concrete failure case. Say 'no issues' if there are none."
-```
+an independent model in the user's **Azure AI Foundry** project (Matura-proj,
+deployment `gpt-5.6-terra`), via `scripts/foundry-review.sh <base-sha>`. The API key
+is read from the macOS Keychain item `foundry-api-key` (or `FOUNDRY_API_KEY`).
+Until Task 13 this role was filled by GitHub Copilot CLI (`scripts/copilot-review.sh`);
+the user switched to Foundry on 2026-12-19.
 
 Claude verifies each finding against the code, fixes the real ones, and notes
 dismissed ones with a reason in the task's summary. Nothing is pushed for review.
-The plan may wrap this in `scripts/copilot-review.sh <base-sha>`.
 
 ## Testing
 
