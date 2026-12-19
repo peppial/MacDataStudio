@@ -27,7 +27,7 @@ final class AppModel {
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacDataStudio"))
 
     init() {
-        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.shutdownAll() }
         }
         do { profiles = try store.load() } catch { errorMessage = "Cannot read connections: \(error.localizedDescription)" }

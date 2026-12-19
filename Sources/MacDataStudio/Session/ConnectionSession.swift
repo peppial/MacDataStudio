@@ -94,6 +94,7 @@ final class ConnectionSession {
     func shutdown() {
         guard let o = opened else { return }
         opened = nil
+        o.tunnel?.stop() // first: closing the DB queues behind any running query
         let done = DispatchSemaphore(value: 0)
         Task.detached { await o.close(); done.signal() }
         _ = done.wait(timeout: .now() + 3)
