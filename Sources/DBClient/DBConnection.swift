@@ -16,6 +16,9 @@ public actor DBConnection {
     nonisolated(unsafe) private var db: UnsafeMutablePointer<MYSQL>?
     public private(set) var info = ServerInfo(flavor: .mysql, version: "", threadID: 0, noBackslashEscapes: false)
     private let config: ConnectConfig
+    /// Test seam: point the cancel side connection somewhere that refuses, to exercise the close fallback.
+    var sidePortOverride: Int?
+    func setSidePortOverride(_ port: Int?) { sidePortOverride = port }
 
     /// mysql_library_init is not thread-safe; a static let runs it exactly once.
     private static let libraryInit: Void = { _ = mysql_server_init(0, nil, nil) }()
@@ -40,6 +43,7 @@ public actor DBConnection {
         // A peer that vanishes without closing the socket (sleep, dead tunnel) is detected in ~30 s instead of never.
         // No read timeout: legitimate long queries must be able to run.
         let fd = Int32(mysql_get_socket(db))
+        // Best-effort: a failed setsockopt only loses dead-peer detection, so results are ignored.
         for (level, name, value) in [(SOL_SOCKET, SO_KEEPALIVE, 1), (IPPROTO_TCP, TCP_KEEPALIVE, 15),
                                      (IPPROTO_TCP, TCP_KEEPINTVL, 5), (IPPROTO_TCP, TCP_KEEPCNT, 3)] {
             var v = Int32(value)
@@ -78,7 +82,7 @@ public actor DBConnection {
         let db = try open()
         try query(db, sql)
         var results: [StatementResult] = []
-        defer { discardPendingResults(db) }
+        defer { if let db = self.db { discardPendingResults(db) } } // cancelAndFree may have closed the handle
         while true {
             if let res = mysql_use_result(db) {
                 let columns = Self.columns(res)
@@ -111,7 +115,7 @@ public actor DBConnection {
     public func stream(_ sql: String, batchSize: Int, _ onBatch: ([ColumnMeta], [[Value]]) throws -> Void) throws {
         let db = try open()
         try query(db, sql)
-        defer { discardPendingResults(db) }
+        defer { if let db = self.db { discardPendingResults(db) } } // cancelAndFree may have closed the handle
         guard let res = mysql_use_result(db) else {
             if mysql_field_count(db) == 0 { return }
             throw Self.error(db)
@@ -165,16 +169,28 @@ public actor DBConnection {
     /// Stops the server sending the rest of `res` (KILL QUERY from a side connection, waited for),
     /// then frees it: freeing a use_result handle otherwise reads every remaining row.
     /// The 1317 "interrupted" error this leaves on the handle is dropped; the next statement clears it.
+    /// If the KILL can't be delivered, the connection is closed instead (later calls throw 2006).
     private func cancelAndFree(_ res: UnsafeMutablePointer<MYSQL_RES>) {
+        var killed = false
         if let side = mysql_init(nil) {
-            if (try? Self.realConnect(side, config)) != nil {
+            var c = config
+            if let sidePortOverride { c.port = sidePortOverride }
+            if (try? Self.realConnect(side, c)) != nil {
                 let sql = "KILL QUERY \(info.threadID)"
-                _ = mysql_real_query(side, sql, UInt(sql.utf8.count))
+                killed = mysql_real_query(side, sql, UInt(sql.utf8.count)) == 0
             }
             mysql_close(side)
         }
-        mysql_free_result(res)
-        if let db { discardPendingResults(db) }
+        guard let db else { mysql_free_result(res); return }
+        if killed {
+            mysql_free_result(res)
+            discardPendingResults(db)
+        } else {
+            // Shut the socket first so freeing the result (and mysql_close) can't read the rest of it.
+            shutdown(Int32(mysql_get_socket(db)), SHUT_RDWR)
+            mysql_free_result(res)
+            close()
+        }
     }
 
     private func query(_ db: UnsafeMutablePointer<MYSQL>, _ sql: String) throws {

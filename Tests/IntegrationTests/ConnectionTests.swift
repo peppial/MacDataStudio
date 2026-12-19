@@ -163,6 +163,29 @@ import DataStudioCore
         #expect(rows(try await c.execute("SELECT 1"))?.rows == [[.text("1")]])
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: both) func truncationClosesConnectionWhenCancelFails(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        await c.setSidePortOverride(1) // nothing listens: the KILL side connection is refused
+        let start = ContinuousClock.now
+        let rs = try #require(rows(try await c.execute("SELECT * FROM big a CROSS JOIN big b", rowLimit: 1000)))
+        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(rs.rows.count == 1000 && rs.truncated)
+        let e = await #expect(throws: DBError.self) { try await c.execute("SELECT 1") }
+        #expect(e?.code == 2006)
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: both) func abortedStreamClosesConnectionWhenCancelFails(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        await c.setSidePortOverride(1)
+        let start = ContinuousClock.now
+        await #expect(throws: Stop.self) {
+            try await c.stream("SELECT * FROM big a CROSS JOIN big b", batchSize: 1000) { _, _ in throw Stop() }
+        }
+        #expect(ContinuousClock.now - start < .seconds(3))
+        let e = await #expect(throws: DBError.self) { try await c.execute("SELECT 1") }
+        #expect(e?.code == 2006)
+    }
+
     @Test func tcpKeepAliveIsOn() async throws {
         let c = try await DBConnection(TestServers.mysql)
         let fd = await c.socketFD()
