@@ -57,6 +57,8 @@ final class ConnectionSession {
     /// Bumped by every connect and disconnect so an in-flight connect can tell it was superseded.
     private var generation = 0
     var connection: DBConnection? { opened?.connection }
+    /// Where to open further connections (the tunnel's local end when SSH is used).
+    var connectConfig: ConnectConfig? { opened?.config }
 
     init(profile: ConnectionProfile) { self.profile = profile }
 

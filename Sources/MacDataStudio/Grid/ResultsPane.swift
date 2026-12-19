@@ -51,8 +51,11 @@ struct ResultsPane: View {
                     if doc.isRunning { ProgressView().controlSize(.small) }
                     if let e = doc.fetchError { Text(e).foregroundStyle(.red).lineLimit(1).help(e) }
                     Spacer()
+                    exportButton(rs)
                 }
                 .padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary)
+            } else {
+                HStack { Spacer(); exportButton(rs) }.padding(.horizontal, 8).padding(.vertical, 2).background(.quaternary)
             }
             ResultGridView(result: rs).id("\(doc.generation)-\(i)")
         case .affected(let sql, let n):
@@ -60,6 +63,13 @@ struct ResultsPane: View {
         case .error(let sql, let e):
             message("Error \(e.code): \(e.message)", sql: sql, color: .red)
         }
+    }
+
+    private func exportButton(_ rs: ResultSet) -> some View {
+        Button("Export…") {
+            doc.app?.exportJob = ExportJob(.result(rs, noBackslashEscapes: doc.session?.info?.noBackslashEscapes ?? false))
+        }
+        .controlSize(.small)
     }
 
     private func message(_ text: String, sql: String, color: Color = .primary) -> some View {

@@ -23,6 +23,7 @@ final class AppModel {
     var selectedTab: WorkspaceTab.ID?
     var editing: ConnectionProfile?
     var errorMessage: String?
+    var exportJob: ExportJob?
 
     /// App data root; `DS_APPDATA_DIR` overrides it (tests and smoke runs keep the real one untouched).
     static let dataDirectory = ProcessInfo.processInfo.environment["DS_APPDATA_DIR"].map { URL(fileURLWithPath: $0) }

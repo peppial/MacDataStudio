@@ -73,7 +73,9 @@ struct SidebarView: View {
             .contextMenu {
                 Button("Open Data") { model.openData(profileID: p.id, db: db, table: t.name) }
                 Button("Structure") { model.openStructure(profileID: p.id, db: db, table: t.name) }
-                Button("Export…") {}.disabled(true) // Task 14
+                Button("Export…") {
+                    if let c = model.session(for: p.id)?.connectConfig { model.exportJob = ExportJob(.table(c, TableRef(database: db, table: t.name))) }
+                }.disabled(model.session(for: p.id)?.connectConfig == nil)
             }
     }
 }

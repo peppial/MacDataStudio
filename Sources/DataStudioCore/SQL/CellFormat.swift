@@ -1,6 +1,6 @@
 import Foundation
 
-private func hex<S: Sequence>(_ d: S) -> String where S.Element == UInt8 { d.map { String(format: "%02X", $0) }.joined() }
+func hex<S: Sequence>(_ d: S) -> String where S.Element == UInt8 { d.map { String(format: "%02X", $0) }.joined() }
 
 /// `<N bytes> 0x…` with the first 16 bytes in uppercase hex.
 public func bytesSummary(_ d: Data) -> String {
