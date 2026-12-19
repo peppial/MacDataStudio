@@ -51,6 +51,8 @@ final class ConnectionSession {
     private(set) var currentDatabase: String?
     /// Bumped whenever `schema` changes, so editors know to rebuild their completion engine.
     private(set) var schemaGeneration = 0
+    /// The editor tab running statements; one at a time, since tabs share this connection (and its current database).
+    private(set) var runOwner: UUID?
     private var opened: OpenedConnection?
     /// Bumped by every connect and disconnect so an in-flight connect can tell it was superseded.
     private var generation = 0
@@ -124,6 +126,16 @@ final class ConnectionSession {
             return r
         } catch { fail(error); throw error }
     }
+
+    /// Claims the connection for one tab's run; false while another run holds it. Call `endRun()` on every exit.
+    func beginRun(_ owner: UUID) -> Bool {
+        guard runOwner == nil else { return false }
+        runOwner = owner
+        cancelError = nil
+        return true
+    }
+
+    func endRun() { runOwner = nil }
 
     func cancel() async {
         guard let o = opened, let info else { return }

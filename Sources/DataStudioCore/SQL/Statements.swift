@@ -8,6 +8,12 @@ public func runnableStatementRanges(_ sql: String) -> [Range<Int>] {
     }
 }
 
+/// The statement to run for a caret: the last one starting at or before it, else the first.
+/// Unlike completion's rule, a caret just after `;` runs the statement it ends, not the next one.
+public func runStatementRange(among ranges: [Range<Int>], at caret: Int) -> Range<Int>? {
+    ranges.last { $0.lowerBound <= caret } ?? ranges.first
+}
+
 private func significant(_ sql: String) -> [Token] {
     tokenize(sql).filter { $0.kind != .whitespace && $0.kind != .comment }
 }

@@ -15,11 +15,18 @@ private func slices(_ s: String, _ rs: [Range<Int>]) -> [String] {
         #expect(slices("-- c\nSELECT 3", runnableStatementRanges("-- c\nSELECT 3")) == ["-- c\nSELECT 3"])
     }
 
-    @Test func runAtCursorPicksLine2() {
+    @Test func runAtCaret() {
+        func run(_ s: String, _ caret: Int) -> String? {
+            runStatementRange(among: runnableStatementRanges(s), at: caret).map { slices(s, [$0])[0] }
+        }
         let s = "SELECT 1;\nSELECT 2;"
-        let r = statementRange(among: runnableStatementRanges(s), at: 10)
-        #expect(r.map { slices(s, [$0]) } == ["SELECT 2"])
-        #expect(statementRange(among: [], at: 3) == nil)
+        #expect(run(s, 9) == "SELECT 1") // just after `;`
+        #expect(run(s, 10) == "SELECT 2") // line 2
+        #expect(run(s, 0) == "SELECT 1")
+        #expect(run(s + "  \n ", 22) == "SELECT 2") // trailing whitespace
+        #expect(run("  SELECT 1", 0) == "SELECT 1")
+        #expect(run("SELECT 1; -- c", 14) == "SELECT 1") // comment-only tail skipped
+        #expect(runStatementRange(among: [], at: 3) == nil)
     }
 
     @Test func ddlAndUse() {

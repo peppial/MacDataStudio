@@ -37,7 +37,7 @@ struct EditorTabView: View {
                       format: .number.grouping(.never))
                 .frame(width: 70).multilineTextAlignment(.trailing)
             Button { Task { await doc.run(all: false) } } label: { Label("Run", systemImage: "play.fill") }
-                .disabled(session?.state != .connected || doc.isRunning)
+                .disabled(session?.state != .connected || session?.runOwner != nil)
                 .help("Run the selection, or the statement at the cursor (⌘↩). Run all: ⇧⌘↩")
             Button { Task { await session?.cancel() } } label: { Label("Stop", systemImage: "stop.fill") }
                 .disabled(!doc.isRunning)
@@ -56,7 +56,7 @@ struct EditorTabView: View {
         case nil: Text("Not connected").foregroundStyle(.secondary)
         case .disconnected: Button("Connect") { Task { await s?.connect() } }
         case .connecting: ProgressView().controlSize(.small)
-        case .connected: Text(doc.isRunning ? "Running…" : "Connected").foregroundStyle(.secondary)
+        case .connected: Text(doc.isRunning ? "Running…" : s?.runOwner != nil ? "Busy in another tab" : "Connected").foregroundStyle(.secondary)
         case .failed(let m):
             Button("Reconnect") { Task { await s?.reconnect() } }
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red).help(m)

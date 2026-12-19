@@ -18,7 +18,6 @@ final class EditorDocument {
     var database: String?
     var results: [StatementOutcome] = []
     var rowLimit = 1000
-    private(set) var isRunning = false
 
     @ObservationIgnored weak var app: AppModel?
     /// Text last written to the autosave file.
@@ -31,18 +30,22 @@ final class EditorDocument {
     }
 
     var session: ConnectionSession? { profileID.flatMap { app?.session(for: $0) } }
+    /// This tab holds its session's run (so Stop here cancels its own query).
+    var isRunning: Bool { session?.runOwner == id }
 
     /// `all`: every statement. Otherwise the selection's statements, or else the statement at the caret.
     /// Comment-only statements are skipped; stops at the first error.
     func run(all: Bool) async {
-        guard !isRunning, let s = session, s.state == .connected else { return }
+        guard let s = session, s.state == .connected, s.runOwner == nil else { return }
         let sel = editor.textView.selectedRange()
         let source = !all && sel.length > 0 ? (text as NSString).substring(with: sel) : text
         let ranges = runnableStatementRanges(source)
-        let picked = all || sel.length > 0 ? ranges : statementRange(among: ranges, at: sel.location).map { [$0] } ?? []
+        let picked = all || sel.length > 0 ? ranges : runStatementRange(among: ranges, at: sel.location).map { [$0] } ?? []
         let statements = picked.map { (source as NSString).substring(with: NSRange($0)) }
-        guard !statements.isEmpty else { return }
-        isRunning = true
+        // Claimed before the first await, so no other tab's USE can slip between ours and our statements.
+        guard !statements.isEmpty, s.beginRun(id) else { return }
+        defer { s.endRun() }
+        if database == nil { database = s.currentDatabase; app?.scheduleAutosave() }
         results = []
         var ddl = false
         for sql in statements {
@@ -62,7 +65,6 @@ final class EditorDocument {
                 break
             }
         }
-        isRunning = false
         if ddl { await s.refreshSchema() }
     }
 }
