@@ -18,6 +18,8 @@ final class EditorDocument {
     var database: String?
     var results: [StatementOutcome] = []
     var rowLimit = 1000
+    /// Bumped whenever results are replaced, so the grid knows to rebuild.
+    var generation = 0
 
     @ObservationIgnored weak var app: AppModel?
     /// Text last written to the autosave file.
@@ -46,7 +48,7 @@ final class EditorDocument {
         guard !statements.isEmpty, s.beginRun(id) else { return }
         defer { s.endRun() }
         if database == nil { database = s.currentDatabase; app?.scheduleAutosave() }
-        results = []
+        results = []; generation += 1
         var ddl = false
         for sql in statements {
             do {
@@ -66,5 +68,24 @@ final class EditorDocument {
             }
         }
         if ddl { await s.refreshSchema() }
+    }
+
+    /// Re-runs outcome `index`'s statement without a row limit and replaces it in place (same busy gate and USE step as `run`).
+    func fetchAll(_ index: Int) async {
+        guard let s = session, s.state == .connected, results.indices.contains(index),
+              case .rows(let sql, _) = results[index], s.beginRun(id) else { return }
+        defer { s.endRun() }
+        // A multi-result statement (CALL) yields several outcomes with this SQL; find the matching ordinal.
+        let nth = results[..<index].filter { if case .rows(sql, _) = $0 { true } else { false } }.count
+        do {
+            if let db = database, db != s.currentDatabase { _ = try await s.run("USE \(quoteIdentifier(db))", rowLimit: nil) }
+            let sets = try await s.run(sql, rowLimit: nil).compactMap { r -> ResultSet? in if case .rows(let rs) = r { rs } else { nil } }
+            guard sets.indices.contains(nth), results.indices.contains(index) else { return }
+            results[index] = .rows(sql: sql, sets[nth])
+        } catch {
+            guard results.indices.contains(index) else { return }
+            results[index] = .error(sql: sql, error as? DBError ?? DBError(code: 0, sqlState: "", message: error.localizedDescription))
+        }
+        generation += 1
     }
 }

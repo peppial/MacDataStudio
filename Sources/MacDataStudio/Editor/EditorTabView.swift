@@ -12,7 +12,7 @@ struct EditorTabView: View {
             Divider()
             VSplitView {
                 SQLEditor(controller: doc.editor).frame(minHeight: 120)
-                results.frame(minHeight: 60, idealHeight: 160) // Task 11 replaces this with the grid
+                ResultsPane(doc: doc).frame(minHeight: 60, idealHeight: 160)
             }
         }
     }
@@ -68,25 +68,5 @@ struct EditorTabView: View {
         doc.database = id.flatMap { id in model.profiles.first { $0.id == id }?.database }.flatMap { $0.isEmpty ? nil : $0 }
         model.scheduleAutosave()
         if let s = doc.session, s.state == .disconnected { Task { await s.connect() } }
-    }
-
-    private var results: some View {
-        List(Array(doc.results.enumerated()), id: \.offset) { _, outcome in
-            switch outcome {
-            case .rows(let sql, let rs):
-                row("\(rs.rows.count) rows" + (rs.truncated ? " (truncated at limit)" : ""), sql)
-            case .affected(let sql, let n):
-                row("\(n) rows affected", sql)
-            case .error(let sql, let e):
-                row(e.errorDescription ?? e.message, sql).foregroundStyle(.red)
-            }
-        }
-    }
-
-    private func row(_ summary: String, _ sql: String) -> some View {
-        HStack {
-            Text(summary).textSelection(.enabled)
-            Text(sql).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-        }
     }
 }
