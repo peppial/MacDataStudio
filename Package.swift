@@ -7,7 +7,7 @@ let testPlugin: [SwiftSetting] = [.unsafeFlags(["-plugin-path", "/Library/Develo
 let cInclude: [SwiftSetting] = [.unsafeFlags(["-Xcc", "-I\(pkg)/vendor/mariadb/include/mariadb"])]
 
 let package = Package(
-    name: "DataStudio",
+    name: "MacDataStudio",
     platforms: [.macOS(.v14)],
     targets: [
         .systemLibrary(name: "CMariaDB"),
@@ -22,7 +22,7 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "DataStudio",
+            name: "MacDataStudio",
             dependencies: ["DBClient", "DataStudioCore"],
             swiftSettings: cInclude
         ),

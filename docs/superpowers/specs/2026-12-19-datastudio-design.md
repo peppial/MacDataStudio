@@ -1,4 +1,4 @@
-# DataStudio — design
+# MacDataStudio — design
 
 Date: 2026-12-19
 Status: draft, awaiting approval
@@ -91,7 +91,7 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
   and for grids (NSTableView-based)** — SwiftUI's Table/TextEditor are too slow/limited.
 - Minimum macOS 14 (builder's call; dev machine runs macOS 27).
 - The dev machine has **Command Line Tools only, no Xcode**. Build with Swift Package
-  Manager; a script assembles, ad-hoc signs and launches `DataStudio.app`.
+  Manager; a script assembles, ad-hoc signs and launches `MacDataStudio.app`.
   Homebrew and Docker are available; `cmake` is not installed yet.
 - Free; distributed as a downloadable `.app` (notarization out of scope for v1).
 - Repo: https://github.com/peppial/DataStudio.git (main branch).

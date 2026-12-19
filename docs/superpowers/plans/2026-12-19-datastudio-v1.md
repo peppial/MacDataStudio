@@ -1,10 +1,10 @@
-# DataStudio v1 Implementation Plan
+# MacDataStudio v1 Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A free native macOS MySQL/MariaDB client whose core is a schema-aware SQL autocomplete, plus data browsing/editing, structure view, import/export and SSH tunnels.
 
-**Architecture:** SwiftPM package, three layers. `DataStudioCore` is pure Swift (tokenizer, completion, SQL generation, CSV/JSON, profiles, ssh args) and has no UI or C dependency, so it is fully unit-tested. `DBClient` wraps MariaDB Connector/C (statically linked) behind an actor with its own serial queue. `DataStudio` is the app: SwiftUI shell, AppKit `NSTextView` editor and `NSTableView` grids.
+**Architecture:** SwiftPM package, three layers. `DataStudioCore` is pure Swift (tokenizer, completion, SQL generation, CSV/JSON, profiles, ssh args) and has no UI or C dependency, so it is fully unit-tested. `DBClient` wraps MariaDB Connector/C (statically linked) behind an actor with its own serial queue. `MacDataStudio` is the app: SwiftUI shell, AppKit `NSTextView` editor and `NSTableView` grids.
 
 **Tech Stack:** Swift 6.4 (Command Line Tools, no Xcode), SwiftPM, Swift Testing (`import Testing`; XCTest is not available), SwiftUI + AppKit, MariaDB Connector/C 3.4.12 (static), OpenSSL 3 from Homebrew (static), system `/usr/bin/ssh`, Docker for integration tests, GitHub Copilot CLI for per-task review.
 
@@ -15,8 +15,8 @@
 - Platform `.macOS(.v14)`, `// swift-tools-version: 6.0`, arm64 host.
 - Connector/C **v3.4.12**, built static with auth plugins `caching_sha2_password`, `sha256_password`, `client_ed25519` compiled in **STATIC** (they default to dynamic `.so` plugins, which would not load from the app).
 - OpenSSL: Homebrew `openssl@3`, linked from copied `.a` files only (so the linker can't pick the dylib).
-- Bundle id / Keychain service: `com.peppial.DataStudio`. Keychain accounts: `db:<profile-uuid>`, `ssh:<profile-uuid>`.
-- App data: `~/Library/Application Support/DataStudio/` (`connections.json`, `tabs/`). No password ever written to disk.
+- Bundle id / Keychain service: `com.peppial.MacDataStudio`. Keychain accounts: `db:<profile-uuid>`, `ssh:<profile-uuid>`.
+- App data: `~/Library/Application Support/MacDataStudio/` (`connections.json`, `tabs/`). No password ever written to disk.
 - Every connection: charset `utf8mb4`, `CLIENT_FOUND_ROWS` flag, connect timeout 15 s, `LOCAL INFILE` disabled.
 - Query result row limit default **1,000** with "Fetch all". Browse page size **500**.
 - All cell values travel as text from the server (text protocol): DECIMAL, dates (including `0000-00-00`) round-trip exactly. Binary columns (charset 63) are `Data`.
@@ -40,7 +40,7 @@
 Package.swift
 .gitignore                         vendor/, .build/, build/
 scripts/build-deps.sh              builds vendor/mariadb + vendor/openssl
-scripts/bundle.sh                  swift build -c release → build/DataStudio.app, ad-hoc sign
+scripts/bundle.sh                  swift build -c release → build/MacDataStudio.app, ad-hoc sign
 scripts/copilot-review.sh          Copilot CLI read-only review of BASE..HEAD
 docker/compose.yml, docker/init/   mysql:8.4, mariadb:11.4, ssh server, test schema
 Sources/CMariaDB/                  module.modulemap, shim.h
@@ -64,7 +64,7 @@ Sources/DBClient/
   EditApplier.swift
   SSHTunnel.swift
   Importer.swift                   CSV import + .sql script runner
-Sources/DataStudio/                app (SwiftUI + AppKit)
+Sources/MacDataStudio/                app (SwiftUI + AppKit)
   App.swift, AskPass.swift, Session/ConnectionSession.swift,
   Sidebar/, ConnectionEditor/, Editor/, Grid/, Structure/, ImportExport/
 Tests/DataStudioCoreTests/         unit
@@ -76,11 +76,11 @@ Tests/IntegrationTests/            Docker-backed
 ### Task 1: Scaffold, Connector/C build, app skeleton, review script
 
 **Files:**
-- Create: `Package.swift`, `.gitignore`, `scripts/build-deps.sh`, `scripts/bundle.sh`, `scripts/copilot-review.sh`, `Sources/CMariaDB/module.modulemap`, `Sources/CMariaDB/shim.h`, `Sources/DBClient/DBConnection.swift` (stub), `Sources/DataStudioCore/Core.swift` (empty marker), `Sources/DataStudio/App.swift`, `Resources/Info.plist`
+- Create: `Package.swift`, `.gitignore`, `scripts/build-deps.sh`, `scripts/bundle.sh`, `scripts/copilot-review.sh`, `Sources/CMariaDB/module.modulemap`, `Sources/CMariaDB/shim.h`, `Sources/DBClient/DBConnection.swift` (stub), `Sources/DataStudioCore/Core.swift` (empty marker), `Sources/MacDataStudio/App.swift`, `Resources/Info.plist`
 - Test: `Tests/IntegrationTests/LinkTests.swift`
 
 **Interfaces:**
-- Produces: targets `CMariaDB` (system library), `DataStudioCore`, `DBClient` (depends on CMariaDB, DataStudioCore), `DataStudio` (executable), test targets `DataStudioCoreTests`, `IntegrationTests`.
+- Produces: targets `CMariaDB` (system library), `DataStudioCore`, `DBClient` (depends on CMariaDB, DataStudioCore), `MacDataStudio` (executable), test targets `DataStudioCoreTests`, `IntegrationTests`.
 - Produces: `DBClient.clientVersion() -> String` (wraps `mysql_get_client_info()`).
 
 - [ ] **Step 1: `scripts/build-deps.sh`** — `brew install cmake openssl@3`; download `https://github.com/mariadb-corporation/mariadb-connector-c/archive/refs/tags/v3.4.12.tar.gz` into `build/deps/`; cmake with `-DCMAKE_BUILD_TYPE=Release -DWITH_SSL=OPENSSL -DOPENSSL_ROOT_DIR=$(brew --prefix openssl@3) -DWITH_UNIT_TESTS=OFF -DWITH_CURL=OFF -DCLIENT_PLUGIN_CACHING_SHA2_PASSWORD=STATIC -DCLIENT_PLUGIN_SHA256_PASSWORD=STATIC -DCLIENT_PLUGIN_CLIENT_ED25519=STATIC -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_INSTALL_PREFIX=$PWD/vendor/mariadb`; `make install`; copy only `libssl.a libcrypto.a` from the brew prefix into `vendor/openssl/lib`. Idempotent (skip if `vendor/mariadb/lib/mariadb/libmariadbclient.a` exists).
@@ -88,7 +88,7 @@ Tests/IntegrationTests/            Docker-backed
 - [ ] **Step 3: `Package.swift` + CMariaDB module.** modulemap: `module CMariaDB [system] { header "shim.h" link "mariadbclient" export * }`; `shim.h` includes `<mysql.h>`. `DBClient` target gets `swiftSettings: .unsafeFlags(["-Xcc", "-I\(Context.packageDirectory)/vendor/mariadb/include/mariadb"])` and `linkerSettings: .unsafeFlags(["-L\(pkg)/vendor/mariadb/lib/mariadb", "-L\(pkg)/vendor/openssl/lib"])`, `.linkedLibrary` `ssl`, `crypto`, `z`, `iconv`. The app target needs the same `-I` flag (it imports DBClient).
 - [ ] **Step 4: Failing test** `LinkTests.clientVersionIs3412`: `#expect(DBClient.clientVersion() == "3.4.12")`. Run `swift test --filter LinkTests` → fails (stub returns "").
 - [ ] **Step 5: Implement** `clientVersion()`; rerun → PASS.
-- [ ] **Step 6: App skeleton + bundle.** `App.swift`: `@main struct DataStudioApp: App` with one `WindowGroup` showing "DataStudio". `scripts/bundle.sh`: `swift build -c release`, create `build/DataStudio.app/Contents/{MacOS,Resources}`, copy binary + `Resources/Info.plist` (`CFBundleIdentifier com.peppial.DataStudio`, `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`), `codesign --force -s - build/DataStudio.app`. Run `scripts/bundle.sh && open build/DataStudio.app` → window appears; `otool -L build/DataStudio.app/Contents/MacOS/DataStudio` lists no `libmariadb`/`libssl` dylib.
+- [ ] **Step 6: App skeleton + bundle.** `App.swift`: `@main struct DataStudioApp: App` with one `WindowGroup` showing "MacDataStudio". `scripts/bundle.sh`: `swift build -c release`, create `build/MacDataStudio.app/Contents/{MacOS,Resources}`, copy binary + `Resources/Info.plist` (`CFBundleIdentifier com.peppial.MacDataStudio`, `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`), `codesign --force -s - build/MacDataStudio.app`. Run `scripts/bundle.sh && open build/MacDataStudio.app` → window appears; `otool -L build/MacDataStudio.app/Contents/MacOS/DataStudio` lists no `libmariadb`/`libssl` dylib.
 - [ ] **Step 7: `scripts/copilot-review.sh BASE`** — runs the exact command in the spec's "Review process" with `<BASE_SHA>` substituted; fails with usage if BASE missing.
 - [ ] **Step 8: Commit** `chore: scaffold package, static Connector/C, app skeleton`.
 
@@ -262,7 +262,7 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
   - `struct SSHSettings: Codable, Hashable, Sendable { host: String; port: Int = 22; user: String; identityFile: String?; usePassword: Bool }`
   - `struct ConnectionProfile: Codable, Identifiable, Hashable, Sendable { id: UUID; name, host: String; port: Int = 3306; user: String; database: String?; ssl: SSLMode; caPath, certPath, keyPath: String?; ssh: SSHSettings? }`
   - `final class ProfileStore { init(directory: URL); func load() throws -> [ConnectionProfile]; func save(_: [ConnectionProfile]) throws }` — file `connections.json`, atomic write; missing file → `[]`.
-  - `enum Keychain { static func set(_ secret: String, account: String) throws; static func get(account: String) -> String?; static func delete(account: String) }` — `kSecClassGenericPassword`, service `com.peppial.DataStudio`.
+  - `enum Keychain { static func set(_ secret: String, account: String) throws; static func get(account: String) -> String?; static func delete(account: String) }` — `kSecClassGenericPassword`, service `com.peppial.MacDataStudio`.
 - [ ] **Step 1: Failing tests:** save/load round-trip in a temp dir equals input; the written JSON contains no key named `password` (decode as `[[String: Any]]`, check keys recursively); missing file → `[]`; Keychain set/get/delete round-trip on account `test:<uuid>` (deleted at the end).
 - [ ] **Step 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5: Commit** `feat(core): connection profiles and keychain`.
@@ -272,7 +272,7 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
 ### Task 8: SSH tunnel and askpass helper
 
 **Files:**
-- Create: `Sources/DataStudioCore/SSH/SSHArguments.swift`, `Sources/DBClient/SSHTunnel.swift`, `Sources/DataStudio/AskPass.swift`; modify `Sources/DataStudio/App.swift`
+- Create: `Sources/DataStudioCore/SSH/SSHArguments.swift`, `Sources/DBClient/SSHTunnel.swift`, `Sources/MacDataStudio/AskPass.swift`; modify `Sources/MacDataStudio/App.swift`
 - Test: `Tests/DataStudioCoreTests/SSHArgumentsTests.swift`, `Tests/IntegrationTests/SSHTunnelTests.swift`
 
 **Interfaces:**
@@ -291,7 +291,7 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
 `AskPass.run(prompt)`: prompt contains `(yes/no` → `NSAlert` showing the prompt (host key fingerprint) with Connect/Cancel → print `yes` / exit 1. Prompt contains `password:` and `DS_SSH_ACCOUNT` has a Keychain entry → print it. Otherwise → `NSAlert` with an `NSSecureTextField` → print input / exit 1 on cancel.
 
 - [ ] **Step 1: Failing unit tests** for `sshArguments` (the exact array above; empty-user case; no-identity case omits `-i` and `IdentitiesOnly`).
-- [ ] **Step 2: Failing integration test** (skipped unless port 12222 answers): settings for `tunnel@127.0.0.1:12222`, `usePassword: true`, Keychain account `test-ssh:<uuid>` = `tunnel`, askpass = the built `DataStudio` binary (`.build/debug/DataStudio`), `StrictHostKeyChecking=accept-new` passed via a test-only extra-options parameter `extraOptions: [String] = []` on `SSHTunnel.init`; remote `mariadb:3306` → `start()` returns a port; `DBConnection` to `127.0.0.1:<port>` runs `SELECT 1`; `stop()` → next `execute` throws within 5 s.
+- [ ] **Step 2: Failing integration test** (skipped unless port 12222 answers): settings for `tunnel@127.0.0.1:12222`, `usePassword: true`, Keychain account `test-ssh:<uuid>` = `tunnel`, askpass = the built `DataStudio` binary (`.build/debug/MacDataStudio`), `StrictHostKeyChecking=accept-new` passed via a test-only extra-options parameter `extraOptions: [String] = []` on `SSHTunnel.init`; remote `mariadb:3306` → `start()` returns a port; `DBConnection` to `127.0.0.1:<port>` runs `SELECT 1`; `stop()` → next `execute` throws within 5 s.
 - [ ] **Step 3: Failing test:** wrong password → `start()` throws `SSHTunnelError` whose message contains `Permission denied` within 20 s.
 - [ ] **Step 4:** implement; `swift build` then run both suites → PASS.
 - [ ] **Step 5: Manual check:** with a real host not in `known_hosts`, the bundled app shows the fingerprint alert.
@@ -302,7 +302,7 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
 ### Task 9: Connection session, sidebar, connection editor
 
 **Files:**
-- Create: `Sources/DataStudio/Session/ConnectionSession.swift`, `Sources/DataStudio/Session/AppModel.swift`, `Sources/DataStudio/Sidebar/SidebarView.swift`, `Sources/DataStudio/ConnectionEditor/ConnectionEditorView.swift`; modify `App.swift`
+- Create: `Sources/MacDataStudio/Session/ConnectionSession.swift`, `Sources/MacDataStudio/Session/AppModel.swift`, `Sources/MacDataStudio/Sidebar/SidebarView.swift`, `Sources/MacDataStudio/ConnectionEditor/ConnectionEditorView.swift`; modify `App.swift`
 
 **Interfaces:**
 - Consumes: Tasks 5–8.
@@ -311,7 +311,7 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
   - `@MainActor @Observable final class AppModel { var profiles: [ConnectionProfile]; var sessions: [UUID: ConnectionSession]; var tabs: [WorkspaceTab]; var selectedTab: WorkspaceTab.ID? }`, `enum WorkspaceTabKind { case editor(EditorDocument), tableData(profileID: UUID, db: String, table: String), structure(profileID: UUID, db: String, table: String) }`, `struct WorkspaceTab: Identifiable { id: UUID; kind: WorkspaceTabKind; title: String }`.
 - UI: `NavigationSplitView` — sidebar tree profiles → databases → tables/views (lazy: databases from the snapshot), context menu: Connect/Disconnect/Refresh/Edit/Delete/New Query; table context menu: Open Data, Structure, Export…; detail: tab bar + selected tab. Connection editor sheet: all profile fields, password (and SSH password) fields write to Keychain on Save, "Test Connection" button runs connect+`SELECT 1` and shows the result or error. Deleting a profile deletes its Keychain items.
 - [ ] **Step 1:** implement.
-- [ ] **Step 2: Verify manually** (`scripts/bundle.sh && open build/DataStudio.app`): create profiles for the MySQL and MariaDB containers, Test Connection succeeds, sidebar lists `shop` tables, relaunch keeps profiles, `connections.json` has no password; `docker compose restart mariadb` then Refresh → error shown + Reconnect works.
+- [ ] **Step 2: Verify manually** (`scripts/bundle.sh && open build/MacDataStudio.app`): create profiles for the MySQL and MariaDB containers, Test Connection succeeds, sidebar lists `shop` tables, relaunch keeps profiles, `connections.json` has no password; `docker compose restart mariadb` then Refresh → error shown + Reconnect works.
 - [ ] **Step 3: Commit** `feat(app): sessions, sidebar, connection editor`.
 
 ---
@@ -319,13 +319,13 @@ Snapshot = two queries: `information_schema.TABLES` and `information_schema.COLU
 ### Task 10: SQL editor with highlighting and autocomplete popup
 
 **Files:**
-- Create: `Sources/DataStudio/Editor/SQLTextView.swift` (NSTextView subclass), `Sources/DataStudio/Editor/SQLEditor.swift` (NSViewRepresentable), `Sources/DataStudio/Editor/CompletionPopup.swift` (borderless child `NSPanel` + `NSTableView`), `Sources/DataStudio/Editor/EditorDocument.swift`, `Sources/DataStudio/Editor/EditorTabView.swift`
+- Create: `Sources/MacDataStudio/Editor/SQLTextView.swift` (NSTextView subclass), `Sources/MacDataStudio/Editor/SQLEditor.swift` (NSViewRepresentable), `Sources/MacDataStudio/Editor/CompletionPopup.swift` (borderless child `NSPanel` + `NSTableView`), `Sources/MacDataStudio/Editor/EditorDocument.swift`, `Sources/MacDataStudio/Editor/EditorTabView.swift`
 
 **Interfaces:**
 - Consumes: `tokenize`, `statementRange`, `statementRanges`, `CompletionEngine`, `ConnectionSession.run`.
 - Produces: `@MainActor @Observable final class EditorDocument { id: UUID; var text: String; var fileURL: URL?; var profileID: UUID?; var database: String?; var results: [StatementOutcome] }`, `enum StatementOutcome { case rows(sql: String, ResultSet), affected(sql: String, rows: UInt64), error(sql: String, DBError) }`.
 
-Behavior: highlighting re-tokenizes only the edited statement's range (via `statementRange`) on each edit; colors from system semantic colors (works in dark mode); monospaced system font. Completion popup opens after typing a word character or `.` (no hotkey), and on ⌃Space; arrow keys move, Return/Tab accept (replaces `replaceRange`), Esc closes; it closes when the result is empty. The `CompletionEngine` is rebuilt when the session's schema or the tab's database changes. ⌘↩ runs the selection, or else the statement at the cursor; ⇧⌘↩ runs all statements in order and stops at the first error. Toolbar: connection picker, database picker (runs `USE`), Run, Stop (`session.cancel()`), row-limit field (default 1,000). Running DDL (first word `CREATE|ALTER|DROP|RENAME|TRUNCATE`) triggers `session.refreshSchema()` after success. ⌘O/⌘S open/save `.sql`; tab text autosaves (debounced 1 s) to `Application Support/DataStudio/tabs/<id>.sql` and tabs restore on launch.
+Behavior: highlighting re-tokenizes only the edited statement's range (via `statementRange`) on each edit; colors from system semantic colors (works in dark mode); monospaced system font. Completion popup opens after typing a word character or `.` (no hotkey), and on ⌃Space; arrow keys move, Return/Tab accept (replaces `replaceRange`), Esc closes; it closes when the result is empty. The `CompletionEngine` is rebuilt when the session's schema or the tab's database changes. ⌘↩ runs the selection, or else the statement at the cursor; ⇧⌘↩ runs all statements in order and stops at the first error. Toolbar: connection picker, database picker (runs `USE`), Run, Stop (`session.cancel()`), row-limit field (default 1,000). Running DDL (first word `CREATE|ALTER|DROP|RENAME|TRUNCATE`) triggers `session.refreshSchema()` after success. ⌘O/⌘S open/save `.sql`; tab text autosaves (debounced 1 s) to `Application Support/MacDataStudio/tabs/<id>.sql` and tabs restore on launch.
 
 - [ ] **Step 1:** implement.
 - [ ] **Step 2: Verify manually** against the MariaDB container: every Task 4 test case behaves the same when typed into the editor (popup contents and inserted text), including the emoji case and `` `order items` ``; typing at normal speed in a 2,000-line script shows no visible lag; ⌘↩ on line 2 of `SELECT 1;\nSELECT 2;` runs only `SELECT 2`; Stop cancels `SELECT SLEEP(30)`; quit and relaunch restores tab text.
@@ -336,7 +336,7 @@ Behavior: highlighting re-tokenizes only the edited statement's range (via `stat
 ### Task 11: Results grid
 
 **Files:**
-- Create: `Sources/DataStudio/Grid/ResultGridView.swift` (NSViewRepresentable over NSTableView), `Sources/DataStudio/Grid/ResultsPane.swift`
+- Create: `Sources/MacDataStudio/Grid/ResultGridView.swift` (NSViewRepresentable over NSTableView), `Sources/MacDataStudio/Grid/ResultsPane.swift`
 
 **Interfaces:**
 - Consumes: `ResultSet`, `StatementOutcome`.
@@ -381,7 +381,7 @@ Behavior: columns created from `ColumnMeta`; rows rendered lazily by NSTableView
 ### Task 13: Browse table data, grid editing UI, structure tab
 
 **Files:**
-- Create: `Sources/DataStudioCore/Browse/BrowseQuery.swift`, `Sources/DataStudio/Grid/TableDataView.swift`, `Sources/DataStudio/Grid/GridEditing.swift`, `Sources/DataStudio/Grid/SubmitPreviewSheet.swift`, `Sources/DataStudio/Structure/StructureView.swift`
+- Create: `Sources/DataStudioCore/Browse/BrowseQuery.swift`, `Sources/MacDataStudio/Grid/TableDataView.swift`, `Sources/MacDataStudio/Grid/GridEditing.swift`, `Sources/MacDataStudio/Grid/SubmitPreviewSheet.swift`, `Sources/MacDataStudio/Structure/StructureView.swift`
 - Test: `Tests/DataStudioCoreTests/BrowseQueryTests.swift`
 
 **Interfaces:**
@@ -402,7 +402,7 @@ Behavior: Table data tab = `browseQuery` page + pager (prev/next, "rows 501–10
 ### Task 14: Export (CSV, JSON, SQL INSERT)
 
 **Files:**
-- Create: `Sources/DataStudioCore/IO/CSV.swift` (writer part), `Sources/DataStudioCore/IO/Exporters.swift`, `Sources/DataStudio/ImportExport/ExportSheet.swift`
+- Create: `Sources/DataStudioCore/IO/CSV.swift` (writer part), `Sources/DataStudioCore/IO/Exporters.swift`, `Sources/MacDataStudio/ImportExport/ExportSheet.swift`
 - Test: `Tests/DataStudioCoreTests/ExporterTests.swift`, `Tests/IntegrationTests/ExportTests.swift`
 
 **Interfaces:**
@@ -426,7 +426,7 @@ Formats: CSV — RFC 4180, comma, `\r\n`, header row, quote when a field contain
 
 **Files:**
 - Modify: `Sources/DataStudioCore/IO/CSV.swift` (parser)
-- Create: `Sources/DBClient/Importer.swift`, `Sources/DataStudio/ImportExport/ImportCSVSheet.swift`, `Sources/DataStudio/ImportExport/RunScriptSheet.swift`
+- Create: `Sources/DBClient/Importer.swift`, `Sources/MacDataStudio/ImportExport/ImportCSVSheet.swift`, `Sources/MacDataStudio/ImportExport/RunScriptSheet.swift`
 - Test: `Tests/DataStudioCoreTests/CSVParserTests.swift`, `Tests/IntegrationTests/ImporterTests.swift`
 
 **Interfaces:**
