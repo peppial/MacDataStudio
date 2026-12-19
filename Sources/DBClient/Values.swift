@@ -50,4 +50,6 @@ public struct ServerInfo: Sendable {
     public var version: String
     public var threadID: UInt64
     public var noBackslashEscapes: Bool
+    /// A transaction is open on this connection (`START TRANSACTION`, or autocommit off after a statement).
+    public internal(set) var inTransaction = false
 }

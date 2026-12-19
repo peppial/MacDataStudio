@@ -1,12 +1,19 @@
 import Foundation
 import DataStudioCore
 
+/// Thrown instead of applying edits, because `START TRANSACTION` would silently commit the user's open transaction.
+public struct OpenTransactionError: Error, LocalizedError {
+    public static let message = "This connection has an open transaction (from a query tab). COMMIT or ROLLBACK it first."
+    public var errorDescription: String? { Self.message }
+}
+
 public enum EditApplier {
     /// Runs all statements in one transaction, isolated on the connection actor so no other call can join it.
-    /// Note: `START TRANSACTION` implicitly commits any transaction the user left open on this connection. `kinds` must be parallel to `statements` (precondition).
+    /// Refuses with `OpenTransactionError` while a transaction is open, since `START TRANSACTION` would commit it. `kinds` must be parallel to `statements` (precondition).
     /// An UPDATE/DELETE not affecting exactly 1 row throws `EditConflict`; any error rolls back and is rethrown.
     public static func apply(_ statements: [String], kinds: [PendingChange], on c: isolated DBConnection) async throws {
         precondition(statements.count == kinds.count, "statements and kinds must be parallel")
+        if c.info.inTransaction { throw OpenTransactionError() }
         _ = try c.execute("START TRANSACTION")
         do {
             for (i, sql) in statements.enumerated() {

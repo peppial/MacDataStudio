@@ -153,11 +153,12 @@ final class ConnectionSession {
         databaseNames = Array(Set(all).union(snap.databases.keys)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    private func fail(_ error: Error) {
+    /// A lost connection (2006/2013/2055) marks the session failed, so the user can reconnect.
+    func fail(_ error: Error) {
         if let e = error as? DBError, Self.lostCodes.contains(e.code) { state = .failed(Self.describe(e)) }
     }
 
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }

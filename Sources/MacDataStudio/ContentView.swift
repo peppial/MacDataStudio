@@ -1,4 +1,5 @@
 import SwiftUI
+import DataStudioCore
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
@@ -11,10 +12,17 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if !model.tabs.isEmpty { tabBar; Divider() }
                 if let tab = model.tabs.first(where: { $0.id == model.selectedTab }) {
-                    if case .editor(let doc) = tab.kind {
+                    switch tab.kind {
+                    case .editor(let doc):
                         EditorTabView(doc: doc).id(tab.id)
-                    } else {
-                        Text(placeholder(tab.kind)).frame(maxWidth: .infinity, maxHeight: .infinity) // Task 13
+                    case .tableData(let pid, let db, let t):
+                        if let s = model.sessions[pid] {
+                            TableDataView(model: model.tabState(tab.id) { TableDataModel(session: s, table: TableRef(database: db, table: t)) }).id(tab.id)
+                        }
+                    case .structure(let pid, let db, let t):
+                        if let s = model.sessions[pid] {
+                            StructureView(model: model.tabState(tab.id) { StructureModel(session: s, table: TableRef(database: db, table: t)) }).id(tab.id)
+                        }
                     }
                 } else {
                     Text("Select a table or open a new query").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,14 +49,6 @@ struct ContentView: View {
                     .onTapGesture { model.selectedTab = tab.id }
                 }
             }.padding(4)
-        }
-    }
-
-    private func placeholder(_ k: WorkspaceTabKind) -> String {
-        switch k {
-        case .editor: ""
-        case .tableData(_, let db, let t): "Data of \(db).\(t) (Task 13)"
-        case .structure(_, let db, let t): "Structure of \(db).\(t) (Task 13)"
         }
     }
 }

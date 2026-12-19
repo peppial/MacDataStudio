@@ -30,6 +30,8 @@ final class AppModel {
     private let store = ProfileStore(directory: dataDirectory)
     private let tabStore = TabStore(directory: dataDirectory.appendingPathComponent("tabs"))
     private var autosaveTask: Task<Void, Never>?
+    /// Table-data and structure tab state; the views are rebuilt on every tab switch, this outlives them.
+    @ObservationIgnored private var tabStates: [WorkspaceTab.ID: AnyObject] = [:]
     private static let sqlType = UTType(filenameExtension: "sql") ?? .plainText
 
     init() {
@@ -64,6 +66,7 @@ final class AppModel {
         } catch { errorMessage = "Cannot save: \(error.localizedDescription)" }
         // The session holds an immutable profile copy; drop it so the next connect uses the edit.
         sessions.removeValue(forKey: p.id)?.disconnect()
+        for t in tabs where t.kind.profileID == p.id { tabStates[t.id] = nil } // they hold the old session
     }
 
     func delete(_ p: ConnectionProfile) {
@@ -71,6 +74,7 @@ final class AppModel {
         // Editor tabs keep their SQL and just lose the connection; table tabs close.
         for case .editor(let d) in tabs.map(\.kind) where d.profileID == p.id { d.profileID = nil; d.database = nil }
         tabs.removeAll { $0.kind.profileID == p.id }
+        tabStates = tabStates.filter { id, _ in tabs.contains { $0.id == id } }
         saveTabs()
         if !tabs.contains(where: { $0.id == selectedTab }) { selectedTab = tabs.last?.id }
         Keychain.delete(account: "db:\(p.id.uuidString)")
@@ -157,8 +161,16 @@ final class AppModel {
         openOnce(.structure(profileID: profileID, db: db, table: table), title: "\(table) (structure)")
     }
 
+    func tabState<T: AnyObject>(_ id: WorkspaceTab.ID, make: () -> T) -> T {
+        if let s = tabStates[id] as? T { return s }
+        let s = make()
+        tabStates[id] = s
+        return s
+    }
+
     func close(_ tab: WorkspaceTab) {
         tabs.removeAll { $0.id == tab.id }
+        tabStates[tab.id] = nil
         if selectedTab == tab.id { selectedTab = tabs.last?.id }
         if case .editor(let d) = tab.kind { tabStore.delete(d.id); saveTabs() }
     }

@@ -162,10 +162,13 @@ public actor DBConnection {
     /// For tests: the TCP socket, to check keepalive options.
     func socketFD() -> Int32 { db.map { Int32(mysql_get_socket($0)) } ?? -1 }
 
-    /// Mirrors the server's live sql_mode flag (updated on every OK/EOF packet) into `info`; callers read it right before generating SQL.
+    /// Mirrors the server's live status flags (updated on every OK/EOF packet) into `info`: the sql_mode escape flag,
+    /// which callers read right before generating SQL, and whether a transaction is open.
     private func syncEscapeMode() {
         guard let db else { return }
-        info.noBackslashEscapes = db.pointee.server_status & UInt32(SERVER_STATUS_NO_BACKSLASH_ESCAPES) != 0
+        let status = db.pointee.server_status
+        info.noBackslashEscapes = status & UInt32(SERVER_STATUS_NO_BACKSLASH_ESCAPES) != 0
+        info.inTransaction = status & UInt32(SERVER_STATUS_IN_TRANS) != 0
     }
 
     private func open() throws -> UnsafeMutablePointer<MYSQL> {

@@ -101,4 +101,19 @@ import DataStudioCore
         _ = try await c.execute("SET SESSION sql_mode=''")
         #expect(await c.info.noBackslashEscapes == false)
     }
+
+    @Test(arguments: both)
+    func inTransactionFollowsServerAndBlocksApply(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        #expect(await c.info.inTransaction == false)
+        _ = try await c.execute("START TRANSACTION")
+        #expect(await c.info.inTransaction)
+        let kinds: [PendingChange] = [.insert([:])]
+        await #expect(throws: OpenTransactionError.self) {
+            try await EditApplier.apply(["INSERT INTO shop.nokey () VALUES ()"], kinds: kinds, on: c)
+        }
+        #expect(await c.info.inTransaction) // the user's transaction was left alone
+        _ = try await c.execute("ROLLBACK")
+        #expect(await c.info.inTransaction == false)
+    }
 }

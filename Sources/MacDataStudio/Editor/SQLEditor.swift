@@ -40,8 +40,8 @@ final class SQLEditorController: NSObject, NSTextViewDelegate {
     private var change = Change.other
     private var accepting = false
 
-    private static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    private static let keywords = Set(Keywords.keywords(for: .mysql) + Keywords.keywords(for: .mariadb)).union(Keywords.reserved)
+    static let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+    static let keywords = Set(Keywords.keywords(for: .mysql) + Keywords.keywords(for: .mariadb)).union(Keywords.reserved)
 
     init(document: EditorDocument) {
         self.document = document
@@ -102,7 +102,7 @@ final class SQLEditorController: NSObject, NSTextViewDelegate {
         spilled = hi == ts.length && tokens.last?.isTerminated == false
     }
 
-    private static func color(_ t: Token) -> NSColor? {
+    static func color(_ t: Token) -> NSColor? {
         switch t.kind {
         case .word: keywords.contains(t.text.uppercased()) ? .systemBlue : nil
         case .string: .systemRed
@@ -199,5 +199,35 @@ extension SQLEditorController: @preconcurrency NSTextStorageDelegate {
     func textStorage(_ ts: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength: Int) {
         guard mask.contains(.editedCharacters) else { return }
         highlight(ts, edited: range)
+    }
+}
+
+/// Read-only, highlighted SQL (DDL, edit previews), selectable for copying.
+struct ReadOnlySQLView: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let tv = SQLTextView()
+        tv.isEditable = false
+        tv.isRichText = false
+        tv.textContainerInset = NSSize(width: 4, height: 6)
+        tv.isVerticallyResizable = true
+        tv.autoresizingMask = [.width]
+        tv.textContainer?.widthTracksTextView = true
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let scroll = NSScrollView()
+        scroll.documentView = tv
+        scroll.hasVerticalScroller = true
+        updateNSView(scroll, context: context)
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let tv = scroll.documentView as? NSTextView, tv.string != text else { return }
+        let s = NSMutableAttributedString(string: text, attributes: [.font: SQLEditorController.font, .foregroundColor: NSColor.textColor])
+        for t in tokenize(text) {
+            if let c = SQLEditorController.color(t) { s.addAttribute(.foregroundColor, value: c, range: NSRange(t.range)) }
+        }
+        tv.textStorage?.setAttributedString(s)
     }
 }
