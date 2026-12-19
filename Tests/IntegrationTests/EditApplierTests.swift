@@ -69,4 +69,36 @@ import DataStudioCore
         } catch { _ = try? await c.execute("DROP TABLE shop.\(t)"); throw error }
         _ = try await c.execute("DROP TABLE shop.\(t)")
     }
+
+    @Test(arguments: both)
+    func laterConflictRollsBackEarlierInsert(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config), other = try await DBConnection(config)
+        let t = "edit_" + UUID().uuidString.prefix(8).lowercased()
+        _ = try await c.execute("CREATE TABLE shop.\(t) LIKE shop.users")
+        let u = UUID().uuidString, ins = "ins-\(u)", after = "after-\(u)"
+        do {
+            let id = try await insertRow(c, t, "stale-\(u)")
+            _ = try await other.execute("DELETE FROM shop.\(t) WHERE id = \(id)")
+            let kinds: [PendingChange] = [.insert(["name": .text("ins"), "email": .text(ins)]),
+                                          .update(key: ["id": .text(id)], set: ["name": .text("x")])]
+            do {
+                try await EditApplier.apply(editStatements(kinds, table: TableRef(database: "shop", table: t), noBackslashEscapes: false), kinds: kinds, on: c)
+                Issue.record("expected EditConflict")
+            } catch let e as EditConflict { #expect(e.index == 1 && e.affected == 0) }
+            #expect(try await names(other, t, ins) == [])
+            // No transaction left open: an autocommit insert on c must be visible to the other connection.
+            _ = try await insertRow(c, t, after)
+            #expect(try await names(other, t, after) == ["t"])
+        } catch { _ = try? await c.execute("DROP TABLE shop.\(t)"); throw error }
+        _ = try await c.execute("DROP TABLE shop.\(t)")
+    }
+
+    @Test(arguments: both)
+    func escapeModeFollowsSqlMode(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        _ = try await c.execute("SET SESSION sql_mode='NO_BACKSLASH_ESCAPES'")
+        #expect(await c.info.noBackslashEscapes)
+        _ = try await c.execute("SET SESSION sql_mode=''")
+        #expect(await c.info.noBackslashEscapes == false)
+    }
 }

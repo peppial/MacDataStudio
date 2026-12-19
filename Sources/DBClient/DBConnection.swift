@@ -80,6 +80,7 @@ public actor DBConnection {
     /// With `rowLimit`, stops after that many rows per result set and marks it `truncated`.
     public func execute(_ sql: String, rowLimit: Int? = nil) throws -> [StatementResult] {
         let db = try open()
+        defer { syncEscapeMode() }
         try query(db, sql)
         var results: [StatementResult] = []
         defer { if let db = self.db { discardPendingResults(db) } } // cancelAndFree may have closed the handle
@@ -114,6 +115,7 @@ public actor DBConnection {
     /// Streams the first result set of `sql` unbuffered, calling `onBatch` every `batchSize` rows (and once for the rest).
     public func stream(_ sql: String, batchSize: Int, _ onBatch: ([ColumnMeta], [[Value]]) throws -> Void) throws {
         let db = try open()
+        defer { syncEscapeMode() }
         try query(db, sql)
         defer { if let db = self.db { discardPendingResults(db) } } // cancelAndFree may have closed the handle
         guard let res = mysql_use_result(db) else {
@@ -159,6 +161,12 @@ public actor DBConnection {
 
     /// For tests: the TCP socket, to check keepalive options.
     func socketFD() -> Int32 { db.map { Int32(mysql_get_socket($0)) } ?? -1 }
+
+    /// Mirrors the server's live sql_mode flag (updated on every OK/EOF packet) into `info`; callers read it right before generating SQL.
+    private func syncEscapeMode() {
+        guard let db else { return }
+        info.noBackslashEscapes = db.pointee.server_status & UInt32(SERVER_STATUS_NO_BACKSLASH_ESCAPES) != 0
+    }
 
     private func open() throws -> UnsafeMutablePointer<MYSQL> {
         mysql_thread_init()
