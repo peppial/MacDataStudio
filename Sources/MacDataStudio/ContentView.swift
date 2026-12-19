@@ -35,6 +35,8 @@ struct ContentView: View {
                 if let error { model.errorMessage = "Export failed: \(ConnectionSession.describe(error))" }
             }
         }
+        .sheet(item: $model.importJob) { job in ImportCSVSheet(job: job) { model.importJob = nil } }
+        .sheet(item: $model.scriptJob) { job in RunScriptSheet(job: job) { model.scriptJob = nil } }
         .sheet(item: $model.editing) { ConnectionEditorView(profile: $0) }
         .alert("Error", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK") {}

@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
 import DataStudioCore
 
 struct SidebarView: View {
@@ -61,6 +63,11 @@ struct SidebarView: View {
         else { Button("Connect") { Task { await s.connect() } } }
         Button("Refresh") { Task { await s.refreshSchema() } }.disabled(s.state != .connected)
         Button("New Query") { model.newQuery(profileID: p.id) }
+        Button("Run SQL File…") {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [UTType(filenameExtension: "sql") ?? .plainText]
+            if panel.runModal() == .OK, let url = panel.url { model.scriptJob = ScriptJob(session: s, url: url) }
+        }.disabled(s.state != .connected)
         Divider()
         Button("Edit…") { model.editing = p }
         Button("Delete", role: .destructive) { model.delete(p) }
@@ -76,6 +83,14 @@ struct SidebarView: View {
                 Button("Export…") {
                     if let c = model.session(for: p.id)?.connectConfig { model.exportJob = ExportJob(.table(c, TableRef(database: db, table: t.name))) }
                 }.disabled(model.session(for: p.id)?.connectConfig == nil)
+                Button("Import CSV…") {
+                    guard let s = model.session(for: p.id), let c = s.connectConfig else { return }
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    let cols = (s.schema.databases[db]?[t.name]?.columns ?? []).map(\.name)
+                    model.importJob = ImportJob(config: c, table: TableRef(database: db, table: t.name), url: url, tableColumns: cols)
+                }.disabled(t.isView || model.session(for: p.id)?.state != .connected)
             }
     }
 }
