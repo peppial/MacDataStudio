@@ -103,6 +103,7 @@ final class TableDataModel {
     /// Builds the preview from the live escape mode, unless a transaction is open.
     func prepareSubmit() async {
         guard let c = session.connection, let editing else { submitError = "Not connected"; return }
+        guard editing.edits.hasChanges else { return }
         let info = await c.info
         guard !info.inTransaction else { submitError = OpenTransactionError.message; return }
         submitError = nil
@@ -118,11 +119,13 @@ final class TableDataModel {
         let now = editing.batch(noBackslashEscapes: await c.info.noBackslashEscapes)
         guard now.statements == batch.statements else {
             preview = now
-            submitError = "The server's SQL mode changed; review the statements again."
+            submitError = "Changes or SQL mode changed — review again"
             return
         }
         do {
-            try await EditApplier.apply(batch.statements, kinds: batch.kinds, on: c)
+            try await EditApplier.apply(batch.statements, kinds: batch.kinds, expectedNoBackslashEscapes: batch.noBackslashEscapes, on: c)
+            // Committed: clear now, so a failing reload can't leave them pending for a duplicate submit.
+            revert()
             preview = nil
             submitError = nil
             await load()
@@ -133,7 +136,11 @@ final class TableDataModel {
         } catch {
             preview = nil
             session.fail(error)
-            submitError = ConnectionSession.describe(error)
+            if let e = error as? DBError, [2006, 2013, 2055].contains(e.code) {
+                submitError = "The connection was lost — the changes may have been saved. Reload to check before submitting again."
+            } else {
+                submitError = ConnectionSession.describe(error)
+            }
         }
     }
 }
@@ -152,7 +159,7 @@ struct TableDataView: View {
             if let e = m.submitError { banner(e, color: .red) }
             if let rs = m.result {
                 ResultGridView(result: rs, editing: m.editing, sort: m.sort,
-                               onHeaderClick: { col in Task { await m.cycleSort(col) } })
+                               onHeaderClick: { col in endCellEditing(); Task { await m.cycleSort(col) } })
                     .id(m.generation)
             } else {
                 Group { if m.loading { ProgressView() } else { Text("No data").foregroundStyle(.secondary) } }
@@ -186,11 +193,15 @@ struct TableDataView: View {
             if m.hasChanges { Text("Submit or Revert changes first").font(.caption).foregroundStyle(.secondary) }
             if m.loading { ProgressView().controlSize(.small) }
             if m.editing != nil {
-                Button("Revert") { m.revert() }.disabled(!m.hasChanges)
-                Button("Submit…") { Task { await m.prepareSubmit() } }.disabled(!m.hasChanges || m.submitting)
+                Button("Revert") { endCellEditing(); m.revert() }.disabled(!m.hasChanges)
+                // Not disabled on hasChanges: the first edit may still be in the open field editor.
+                Button("Submit…") { endCellEditing(); Task { await m.prepareSubmit() } }.disabled(m.submitting)
             }
         }
     }
+
+    /// Commits the grid cell being typed into (SwiftUI buttons don't take first responder, so its field editor stays open).
+    private func endCellEditing() { NSApp.keyWindow?.makeFirstResponder(nil) }
 
     private func banner(_ text: String, color: Color) -> some View {
         Text(text).foregroundStyle(color).textSelection(.enabled).lineLimit(3)

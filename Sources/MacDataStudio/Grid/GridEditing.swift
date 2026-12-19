@@ -11,6 +11,7 @@ final class GridEditing {
         let statements: [String]
         let kinds: [PendingChange]
         let gridRows: [Int]
+        let noBackslashEscapes: Bool
     }
 
     let table: TableRef
@@ -35,6 +36,7 @@ final class GridEditing {
 
     func batch(noBackslashEscapes: Bool) -> Batch {
         let s = statements(noBackslashEscapes: noBackslashEscapes)
-        return Batch(statements: s, kinds: edits.ordered.map(\.change), gridRows: s.indices.map(edits.gridRow(forStatement:)))
+        return Batch(statements: s, kinds: edits.ordered.map(\.change), gridRows: s.indices.map(edits.gridRow(forStatement:)),
+              noBackslashEscapes: noBackslashEscapes)
     }
 }

@@ -94,7 +94,8 @@ struct ResultGridView: NSViewRepresentable {
             case .bytes(let d)?: text = bytesSummary(d)
             }
             guard deleted else { return text }
-            return NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .font: Self.font])
+            return NSAttributedString(string: text, attributes: [.strikethroughStyle: NSUnderlineStyle.single.rawValue, .font: Self.font,
+                                                                 .foregroundColor: NSColor.textColor])
         }
 
         func tableView(_ t: NSTableView, toolTipFor cell: NSCell, rect: NSRectPointer, tableColumn col: NSTableColumn?, row: Int, mouseLocation: NSPoint) -> String {
