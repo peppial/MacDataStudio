@@ -20,6 +20,10 @@ final class EditorDocument {
     var rowLimit = 1000
     /// Bumped whenever results are replaced, so the grid knows to rebuild.
     var generation = 0
+    /// Each outcome's position among the outcomes of its own statement (a CALL can yield several result sets).
+    var positions: [Int] = []
+    /// Why the last Fetch all failed; the earlier rows stay on screen.
+    var fetchError: String?
 
     @ObservationIgnored weak var app: AppModel?
     /// Text last written to the autosave file.
@@ -48,13 +52,14 @@ final class EditorDocument {
         guard !statements.isEmpty, s.beginRun(id) else { return }
         defer { s.endRun() }
         if database == nil { database = s.currentDatabase; app?.scheduleAutosave() }
-        results = []; generation += 1
+        results = []; positions = []; fetchError = nil; generation += 1
         var ddl = false
         for sql in statements {
             do {
                 // The connection is shared by every tab of this profile; each tab keeps its own database.
                 if let db = database, db != s.currentDatabase { _ = try await s.run("USE \(quoteIdentifier(db))", rowLimit: nil) }
-                for r in try await s.run(sql, rowLimit: rowLimit) {
+                for (k, r) in try await s.run(sql, rowLimit: rowLimit).enumerated() {
+                    positions.append(k)
                     switch r {
                     case .rows(let rs): results.append(.rows(sql: sql, rs))
                     case .affected(let n, _): results.append(.affected(sql: sql, rows: n))
@@ -63,6 +68,7 @@ final class EditorDocument {
                 if let db = useTarget(sql) { database = db; app?.scheduleAutosave() }
                 ddl = ddl || isDDL(sql)
             } catch {
+                positions.append(0)
                 results.append(.error(sql: sql, error as? DBError ?? DBError(code: 0, sqlState: "", message: error.localizedDescription)))
                 break
             }
@@ -75,17 +81,19 @@ final class EditorDocument {
         guard let s = session, s.state == .connected, results.indices.contains(index),
               case .rows(let sql, _) = results[index], s.beginRun(id) else { return }
         defer { s.endRun() }
-        // A multi-result statement (CALL) yields several outcomes with this SQL; find the matching ordinal.
-        let nth = results[..<index].filter { if case .rows(sql, _) = $0 { true } else { false } }.count
+        fetchError = nil
+        let pos = positions.indices.contains(index) ? positions[index] : 0
         do {
             if let db = database, db != s.currentDatabase { _ = try await s.run("USE \(quoteIdentifier(db))", rowLimit: nil) }
-            let sets = try await s.run(sql, rowLimit: nil).compactMap { r -> ResultSet? in if case .rows(let rs) = r { rs } else { nil } }
-            guard sets.indices.contains(nth), results.indices.contains(index) else { return }
-            results[index] = .rows(sql: sql, sets[nth])
+            let sets = try await s.run(sql, rowLimit: nil)
+            guard sets.indices.contains(pos), case .rows(let rs) = sets[pos], results.indices.contains(index) else {
+                fetchError = "The statement no longer returns the same result sets"
+                return
+            }
+            results[index] = .rows(sql: sql, rs)
+            generation += 1
         } catch {
-            guard results.indices.contains(index) else { return }
-            results[index] = .error(sql: sql, error as? DBError ?? DBError(code: 0, sqlState: "", message: error.localizedDescription))
+            fetchError = (error as? DBError)?.errorDescription ?? error.localizedDescription
         }
-        generation += 1
     }
 }

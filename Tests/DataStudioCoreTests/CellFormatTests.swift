@@ -22,4 +22,12 @@ import Foundation
         ])
         #expect(out == "a\tb\n\t\n\"x\ty\"\t\"say \"\"hi\"\"\"\n\"l1\nl2\"\t0xDEAD\n")
     }
+
+    @Test func rerunConfirmation() {
+        #expect(!rerunNeedsConfirmation("SELECT 1"))
+        #expect(!rerunNeedsConfirmation("-- c\n/* x */ select 1"))
+        #expect(rerunNeedsConfirmation("CALL two_results()"))
+        #expect(rerunNeedsConfirmation("call p()"))
+        #expect(rerunNeedsConfirmation(""))
+    }
 }

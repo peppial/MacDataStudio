@@ -1,9 +1,11 @@
 import SwiftUI
 import DBClient
+import DataStudioCore
 
 struct ResultsPane: View {
     let doc: EditorDocument
     let selection = State(initialValue: 0)
+    let confirming = State<Int?>(initialValue: nil)
 
     var body: some View {
         let outcomes = doc.results
@@ -20,6 +22,11 @@ struct ResultsPane: View {
                 detail(outcomes[i], i)
             }
         }
+        .alert("Fetch all re-runs this statement. Run it again?", isPresented: Binding(
+            get: { confirming.wrappedValue != nil }, set: { if !$0 { confirming.wrappedValue = nil } })) {
+            Button("Run") { if let i = confirming.wrappedValue { Task { await doc.fetchAll(i) } } }
+            Button("Cancel", role: .cancel) {}
+        }
         .onChange(of: outcomes.count) { _, n in selection.wrappedValue = max(n - 1, 0) }
     }
 
@@ -33,12 +40,16 @@ struct ResultsPane: View {
 
     @ViewBuilder private func detail(_ o: StatementOutcome, _ i: Int) -> some View {
         switch o {
-        case .rows(_, let rs):
+        case .rows(let sql, let rs):
             if rs.truncated {
                 HStack {
                     Text("Showing first \(rs.rows.count.formatted()) rows — ")
-                    Button("Fetch all") { Task { await doc.fetchAll(i) } }.disabled(doc.session?.runOwner != nil)
+                    Button("Fetch all") {
+                        if rerunNeedsConfirmation(sql) { confirming.wrappedValue = i } else { Task { await doc.fetchAll(i) } }
+                    }
+                    .disabled(doc.session?.runOwner != nil).help("Re-runs the statement without the row limit")
                     if doc.isRunning { ProgressView().controlSize(.small) }
+                    if let e = doc.fetchError { Text(e).foregroundStyle(.red).lineLimit(1).help(e) }
                     Spacer()
                 }
                 .padding(.horizontal, 8).padding(.vertical, 4).background(.quaternary)

@@ -32,3 +32,9 @@ public func useTarget(_ sql: String) -> String? {
           t[1].kind == .word || (t[1].kind == .quotedIdentifier && t[1].isTerminated) else { return nil }
     return t[1].text
 }
+
+/// True unless the statement starts with a read-only keyword, i.e. re-running it might repeat side effects.
+public func rerunNeedsConfirmation(_ sql: String) -> Bool {
+    guard let t = significant(sql).first, t.kind == .word else { return true }
+    return !["SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "TABLE", "VALUES"].contains(t.text.uppercased())
+}
