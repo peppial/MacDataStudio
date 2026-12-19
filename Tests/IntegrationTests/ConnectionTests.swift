@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-import DBClient
+@testable import DBClient
 import DataStudioCore
 
 @Suite(.enabled(if: TestServers.available)) struct ConnectionTests {
@@ -133,6 +133,48 @@ import DataStudioCore
         await #expect(throws: DBError.self) { try await c.execute("SELECT 1") }
         #expect(ContinuousClock.now - start < .seconds(5))
         #expect(await c.ping() == false)
+    }
+
+    // A cross join of `big` with itself would take hours to drain: truncation must cancel it, not read it.
+    @Test(.timeLimit(.minutes(1)), arguments: both) func rowLimitOnHugeResultReturnsFast(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let start = ContinuousClock.now
+        let rs = try #require(rows(try await c.execute("SELECT * FROM big a CROSS JOIN big b", rowLimit: 1000)))
+        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(rs.rows.count == 1000)
+        #expect(rs.truncated)
+        #expect(rows(try await c.execute("SELECT 1"))?.rows == [[.text("1")]])
+    }
+
+    struct Stop: Error {}
+
+    @Test(.timeLimit(.minutes(1)), arguments: both) func streamAbortedByCallbackReturnsFast(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let start = ContinuousClock.now
+        var batches = 0
+        await #expect(throws: Stop.self) {
+            try await c.stream("SELECT * FROM big a CROSS JOIN big b", batchSize: 1000) { _, _ in
+                batches += 1
+                throw Stop()
+            }
+        }
+        #expect(batches == 1)
+        #expect(ContinuousClock.now - start < .seconds(3))
+        #expect(rows(try await c.execute("SELECT 1"))?.rows == [[.text("1")]])
+    }
+
+    @Test func tcpKeepAliveIsOn() async throws {
+        let c = try await DBConnection(TestServers.mysql)
+        let fd = await c.socketFD()
+        func opt(_ level: Int32, _ name: Int32) -> Int32 {
+            var v: Int32 = 0, len = socklen_t(MemoryLayout<Int32>.size)
+            getsockopt(fd, level, name, &v, &len)
+            return v
+        }
+        #expect(opt(SOL_SOCKET, SO_KEEPALIVE) != 0)
+        #expect(opt(IPPROTO_TCP, TCP_KEEPALIVE) == 15)
+        #expect(opt(IPPROTO_TCP, TCP_KEEPINTVL) == 5)
+        #expect(opt(IPPROTO_TCP, TCP_KEEPCNT) == 3)
     }
 
     @Test func closeIsIdempotentAndLaterCallsThrow() async throws {

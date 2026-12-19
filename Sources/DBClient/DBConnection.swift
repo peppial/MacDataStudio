@@ -15,25 +15,46 @@ public actor DBConnection {
     // unsafe: touched only on `queue`, plus deinit, where nothing else can still reference self (isolated deinit needs macOS 15.4).
     nonisolated(unsafe) private var db: UnsafeMutablePointer<MYSQL>?
     public private(set) var info = ServerInfo(flavor: .mysql, version: "", threadID: 0, noBackslashEscapes: false)
+    private let config: ConnectConfig
 
     /// mysql_library_init is not thread-safe; a static let runs it exactly once.
     private static let libraryInit: Void = { _ = mysql_server_init(0, nil, nil) }()
 
     public init(_ config: ConnectConfig) async throws {
         Self.libraryInit
+        self.config = config
         db = mysql_init(nil)
         // self is fully initialized: from here on the async init runs on `queue`.
-        try connect(config)
+        try connect()
     }
 
     deinit {
         if let db { mysql_close(db) }
     }
 
-    private func connect(_ c: ConnectConfig) throws {
+    private func connect() throws {
         dispatchPrecondition(condition: .onQueue(queue)) // the blocking connect must not run on the cooperative pool
         mysql_thread_init()
         guard let db else { throw DBError(code: 2008, sqlState: "HY000", message: "Out of memory") }
+        try Self.realConnect(db, config)
+        // A peer that vanishes without closing the socket (sleep, dead tunnel) is detected in ~30 s instead of never.
+        // No read timeout: legitimate long queries must be able to run.
+        let fd = Int32(mysql_get_socket(db))
+        for (level, name, value) in [(SOL_SOCKET, SO_KEEPALIVE, 1), (IPPROTO_TCP, TCP_KEEPALIVE, 15),
+                                     (IPPROTO_TCP, TCP_KEEPINTVL, 5), (IPPROTO_TCP, TCP_KEEPCNT, 3)] {
+            var v = Int32(value)
+            setsockopt(fd, level, name, &v, socklen_t(MemoryLayout<Int32>.size))
+        }
+        let rs = try execute("SELECT @@version, @@sql_mode")
+        guard case .rows(let r)? = rs.first, let row = r.rows.first,
+              case .text(let version) = row[0] else { throw DBError(code: 2000, sqlState: "HY000", message: "No server version") }
+        let sqlMode = if case .text(let m) = row[1] { m } else { "" }
+        info = ServerInfo(flavor: version.contains("MariaDB") ? .mariadb : .mysql, version: version,
+                          threadID: UInt64(mysql_thread_id(db)),
+                          noBackslashEscapes: sqlMode.contains("NO_BACKSLASH_ESCAPES"))
+    }
+
+    private static func realConnect(_ db: UnsafeMutablePointer<MYSQL>, _ c: ConnectConfig) throws {
         var timeout: UInt32 = 15, localInfile: UInt32 = 0
         var enforce: my_bool = c.ssl == .off ? 0 : 1
         var verify: my_bool = c.ssl == .verifyCA ? 1 : 0
@@ -47,15 +68,8 @@ public actor DBConnection {
         if c.ssl != .off { mysql_ssl_set(db, c.keyPath, c.certPath, c.caPath, nil, nil) }
         let flags = UInt(CLIENT_FOUND_ROWS) | UInt(CLIENT_MULTI_RESULTS)
         guard mysql_real_connect(db, c.host, c.user, c.password, c.database, UInt32(c.port), nil, flags) != nil else {
-            throw error(db)
+            throw Self.error(db)
         }
-        let rs = try execute("SELECT @@version, @@sql_mode")
-        guard case .rows(let r)? = rs.first, let row = r.rows.first,
-              case .text(let version) = row[0] else { throw DBError(code: 2000, sqlState: "HY000", message: "No server version") }
-        let sqlMode = if case .text(let m) = row[1] { m } else { "" }
-        info = ServerInfo(flavor: version.contains("MariaDB") ? .mariadb : .mysql, version: version,
-                          threadID: UInt64(mysql_thread_id(db)),
-                          noBackslashEscapes: sqlMode.contains("NO_BACKSLASH_ESCAPES"))
     }
 
     /// Runs one statement and returns every result it produces (several for `CALL`).
@@ -67,22 +81,28 @@ public actor DBConnection {
         defer { discardPendingResults(db) }
         while true {
             if let res = mysql_use_result(db) {
-                defer { mysql_free_result(res) } // on a use_result handle this reads and discards unread rows
                 let columns = Self.columns(res)
                 var rows: [[Value]] = [], truncated = false
                 while let row = mysql_fetch_row(res) {
                     if let rowLimit, rows.count >= rowLimit { truncated = true; break }
                     rows.append(Self.values(row, res, columns))
                 }
-                if !truncated, mysql_errno(db) != 0 { throw error(db) }
-                results.append(.rows(ResultSet(columns: columns, rows: rows, truncated: truncated)))
+                if truncated {
+                    // The statement is killed, so any later result sets (CALL) are lost too.
+                    cancelAndFree(res)
+                    results.append(.rows(ResultSet(columns: columns, rows: rows, truncated: true)))
+                    return results
+                }
+                mysql_free_result(res)
+                if mysql_errno(db) != 0 { throw Self.error(db) }
+                results.append(.rows(ResultSet(columns: columns, rows: rows, truncated: false)))
             } else if mysql_field_count(db) == 0 {
                 results.append(.affected(rows: mysql_affected_rows(db), lastInsertID: mysql_insert_id(db)))
             } else {
-                throw error(db)
+                throw Self.error(db)
             }
             let next = mysql_next_result(db)
-            if next > 0 { throw error(db) }
+            if next > 0 { throw Self.error(db) }
             if next < 0 { return results }
         }
     }
@@ -94,17 +114,20 @@ public actor DBConnection {
         defer { discardPendingResults(db) }
         guard let res = mysql_use_result(db) else {
             if mysql_field_count(db) == 0 { return }
-            throw error(db)
+            throw Self.error(db)
         }
-        defer { mysql_free_result(res) }
         let columns = Self.columns(res)
         var batch: [[Value]] = []
         batch.reserveCapacity(batchSize)
         while let row = mysql_fetch_row(res) {
             batch.append(Self.values(row, res, columns))
-            if batch.count >= batchSize { try onBatch(columns, batch); batch.removeAll(keepingCapacity: true) }
+            if batch.count >= batchSize {
+                do { try onBatch(columns, batch) } catch { cancelAndFree(res); throw error }
+                batch.removeAll(keepingCapacity: true)
+            }
         }
-        if mysql_errno(db) != 0 { throw error(db) }
+        mysql_free_result(res)
+        if mysql_errno(db) != 0 { throw Self.error(db) }
         if !batch.isEmpty { try onBatch(columns, batch) }
     }
 
@@ -130,14 +153,32 @@ public actor DBConnection {
 
     // MARK: - Helpers
 
+    /// For tests: the TCP socket, to check keepalive options.
+    func socketFD() -> Int32 { db.map { Int32(mysql_get_socket($0)) } ?? -1 }
+
     private func open() throws -> UnsafeMutablePointer<MYSQL> {
         mysql_thread_init()
         guard let db else { throw DBError(code: 2006, sqlState: "HY000", message: "Connection is closed") }
         return db
     }
 
+    /// Stops the server sending the rest of `res` (KILL QUERY from a side connection, waited for),
+    /// then frees it: freeing a use_result handle otherwise reads every remaining row.
+    /// The 1317 "interrupted" error this leaves on the handle is dropped; the next statement clears it.
+    private func cancelAndFree(_ res: UnsafeMutablePointer<MYSQL_RES>) {
+        if let side = mysql_init(nil) {
+            if (try? Self.realConnect(side, config)) != nil {
+                let sql = "KILL QUERY \(info.threadID)"
+                _ = mysql_real_query(side, sql, UInt(sql.utf8.count))
+            }
+            mysql_close(side)
+        }
+        mysql_free_result(res)
+        if let db { discardPendingResults(db) }
+    }
+
     private func query(_ db: UnsafeMutablePointer<MYSQL>, _ sql: String) throws {
-        if mysql_real_query(db, sql, UInt(sql.utf8.count)) != 0 { throw error(db) }
+        if mysql_real_query(db, sql, UInt(sql.utf8.count)) != 0 { throw Self.error(db) }
     }
 
     /// Reads and frees any results left unread after an error or a single-result `stream`,
@@ -148,7 +189,7 @@ public actor DBConnection {
         }
     }
 
-    private func error(_ db: UnsafeMutablePointer<MYSQL>) -> DBError {
+    private static func error(_ db: UnsafeMutablePointer<MYSQL>) -> DBError {
         DBError(code: mysql_errno(db), sqlState: String(cString: mysql_sqlstate(db)), message: String(cString: mysql_error(db)))
     }
 
@@ -173,7 +214,7 @@ public actor DBConnection {
     /// String-ish types whose charset 63 means raw bytes (numbers/dates also report 63 but arrive as text).
     private static let binaryTypes: Set<enum_field_types> = [
         MYSQL_TYPE_STRING, MYSQL_TYPE_VAR_STRING, MYSQL_TYPE_VARCHAR, MYSQL_TYPE_TINY_BLOB, MYSQL_TYPE_MEDIUM_BLOB,
-        MYSQL_TYPE_LONG_BLOB, MYSQL_TYPE_BLOB, MYSQL_TYPE_BIT, MYSQL_TYPE_GEOMETRY,
+        MYSQL_TYPE_LONG_BLOB, MYSQL_TYPE_BLOB, MYSQL_TYPE_BIT, MYSQL_TYPE_GEOMETRY, MYSQL_TYPE_VECTOR,
     ]
 
     private static func values(_ row: MYSQL_ROW, _ res: UnsafeMutablePointer<MYSQL_RES>, _ columns: [ColumnMeta]) -> [Value] {
