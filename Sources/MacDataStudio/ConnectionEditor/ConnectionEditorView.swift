@@ -114,7 +114,9 @@ struct ConnectionEditorView: View {
             do {
                 let o = try await OpenedConnection.open(prof, password: typed.isEmpty ? Keychain.get(account: "db:\(id)") ?? "" : typed,
                                                         sshAccount: "ssh:\(id)")
-                _ = try await o.connection.execute("SELECT 1")
+                do {
+                    _ = try await o.connection.execute("SELECT 1")
+                } catch { await o.close(); throw error }
                 let v = await o.connection.info.version
                 await o.close()
                 testResult = (true, "Connected, server \(v)")

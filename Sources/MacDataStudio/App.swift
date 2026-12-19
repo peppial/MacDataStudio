@@ -20,9 +20,6 @@ struct MacDataStudioApp: App {
         WindowGroup {
             ContentView()
                 .environment(model)
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    MainActor.assumeIsolated { model.shutdownAll() }
-                }
         }
         .commands { CommandGroup(replacing: .newItem) {} }
     }

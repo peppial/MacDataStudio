@@ -48,6 +48,8 @@ final class ConnectionSession {
     private(set) var info: ServerInfo?
     private(set) var cancelError: String?
     private var opened: OpenedConnection?
+    /// Bumped by every connect and disconnect so an in-flight connect can tell it was superseded.
+    private var generation = 0
     var connection: DBConnection? { opened?.connection }
 
     init(profile: ConnectionProfile) { self.profile = profile }
@@ -57,16 +59,22 @@ final class ConnectionSession {
 
     func connect() async {
         guard state != .connecting, state != .connected else { return }
+        if case .failed = state { disconnect() } // release the dead connection and tunnel first
+        generation += 1
+        let g = generation
         state = .connecting
         let id = profile.id.uuidString
         do {
             let o = try await OpenedConnection.open(profile, password: Keychain.get(account: "db:\(id)") ?? "",
                                                     sshAccount: "ssh:\(id)")
+            guard g == generation else { await o.close(); return }
             opened = o
             info = await o.connection.info
             try await loadSchema(o.connection)
+            guard g == generation else { return } // disconnect() already closed `o`
             state = .connected
         } catch {
+            guard g == generation else { return }
             let o = opened
             opened = nil
             Task { await o?.close() }
@@ -75,6 +83,7 @@ final class ConnectionSession {
     }
 
     func disconnect() {
+        generation += 1
         let o = opened
         opened = nil; info = nil; schema = SchemaSnapshot(); databaseNames = []
         state = .disconnected
@@ -82,7 +91,13 @@ final class ConnectionSession {
     }
 
     /// App termination: blocking is fine here.
-    func shutdown() { opened?.tunnel?.stop(); opened = nil }
+    func shutdown() {
+        guard let o = opened else { return }
+        opened = nil
+        let done = DispatchSemaphore(value: 0)
+        Task.detached { await o.close(); done.signal() }
+        _ = done.wait(timeout: .now() + 3)
+    }
 
     func reconnect() async {
         disconnect()
