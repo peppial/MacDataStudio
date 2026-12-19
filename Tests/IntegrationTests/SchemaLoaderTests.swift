@@ -30,4 +30,16 @@ import DataStudioCore
         let oi = try await SchemaLoader.loadStructure(c, database: "shop", table: "order items")
         #expect(oi.columns.map(\.name) == ["id", "my col", "we`ird"])
     }
+
+    @Test(arguments: both)
+    func defaultsNormalised(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let t = "defaults_" + UUID().uuidString.prefix(8).lowercased()
+        _ = try await c.execute("CREATE TABLE shop.\(t) (a VARCHAR(5) DEFAULT 'abc', b VARCHAR(5) DEFAULT 'NULL', c VARCHAR(5) NULL, d INT DEFAULT 3, e VARCHAR(5) DEFAULT 'it''s')")
+        let s: TableStructure
+        do { s = try await SchemaLoader.loadStructure(c, database: "shop", table: t) }
+        catch { _ = try? await c.execute("DROP TABLE shop.\(t)"); throw error }
+        _ = try await c.execute("DROP TABLE shop.\(t)")
+        #expect(s.columns.map(\.defaultValue) == ["abc", "NULL", nil, "3", "it's"])
+    }
 }

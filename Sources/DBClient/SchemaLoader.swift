@@ -20,8 +20,13 @@ public enum SchemaLoader {
 
     private static func column(_ r: [Value], offset: Int, flavor: ServerFlavor) -> ColumnInfo {
         var def: String? = r[offset + 2] == .null ? nil : str(r[offset + 2])
-        // MariaDB reports "no default" on a nullable column as the text 'NULL'.
-        if flavor == .mariadb, def == "NULL" { def = nil }
+        // MariaDB: bare NULL means no default; string literals come back quoted with '' doubled.
+        if flavor == .mariadb, let d = def {
+            if d == "NULL" { def = nil }
+            else if d.count >= 2, d.hasPrefix("'"), d.hasSuffix("'") {
+                def = String(d.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+            }
+        }
         return ColumnInfo(name: str(r[offset]), type: str(r[offset + 1]), nullable: str(r[offset + 3]) == "YES",
                           defaultValue: def, extra: str(r[offset + 4]), comment: str(r[offset + 5]),
                           ordinal: Int(str(r[offset + 6])) ?? 0)
