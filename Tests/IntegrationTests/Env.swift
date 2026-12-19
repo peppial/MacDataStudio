@@ -1,8 +1,9 @@
 import Foundation
 import Darwin
+import DBClient
 
 /// Connection constants for the docker test servers (docker/compose.yml).
-/// Task 5 adds `ConnectConfig` values built from these.
+/// `ConnectConfig` values built from these are in the extension below.
 enum TestServers {
     static let host = "127.0.0.1"
     static let mysqlPort = 13306
@@ -45,4 +46,10 @@ enum TestServers {
         getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len)
         return err == 0
     }
+}
+
+extension TestServers {
+    static let mysql = ConnectConfig(host: host, port: mysqlPort, user: rootUser, password: rootPassword, database: database, ssl: .off)
+    static let mariadb = ConnectConfig(host: host, port: mariadbPort, user: rootUser, password: rootPassword, database: database, ssl: .off)
+    static let mariadbEd25519 = ConnectConfig(host: host, port: mariadbPort, user: edUser, password: edPassword, database: database, ssl: .off)
 }
