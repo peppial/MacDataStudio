@@ -12,7 +12,18 @@ enum Main {
 }
 
 struct MacDataStudioApp: App {
+    // CLT has no SwiftUIMacros plugin, so @State is spelled out.
+    private let state = State(initialValue: AppModel())
+    private var model: AppModel { state.wrappedValue }
+
     var body: some Scene {
-        WindowGroup { Text("MacDataStudio").padding() }
+        WindowGroup {
+            ContentView()
+                .environment(model)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    MainActor.assumeIsolated { model.shutdownAll() }
+                }
+        }
+        .commands { CommandGroup(replacing: .newItem) {} }
     }
 }
