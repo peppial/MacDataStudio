@@ -155,11 +155,11 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
 ## Review process (decided with the user)
 
 After each implementation task, before moving on, the task's diff is reviewed by
-an independent model in the user's **Azure AI Foundry** project (Matura-proj,
+two independent reviewers: a model in the user's **Azure AI Foundry** project (Matura-proj,
 deployment `gpt-5.6-terra`), via `scripts/foundry-review.sh <base-sha>`. The API key
 is read from the macOS Keychain item `foundry-api-key` (or `FOUNDRY_API_KEY`).
-Until Task 13 this role was filled by GitHub Copilot CLI (`scripts/copilot-review.sh`);
-the user switched to Foundry on 2026-12-19.
+GitHub Copilot CLI (`scripts/copilot-review.sh <base-sha>`) also reviews every task;
+from Task 13 on, both run and both outputs are adjudicated.
 
 Claude verifies each finding against the code, fixes the real ones, and notes
 dismissed ones with a reason in the task's summary. Nothing is pushed for review.
