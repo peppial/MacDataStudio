@@ -152,6 +152,23 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
 - Where connection profiles live (JSON in Application Support is fine; secrets in Keychain).
 - Exact grid paging size, keyboard shortcuts beyond ⌘↩ (run) and ⌃Space (complete).
 
+## Review process (decided with the user)
+
+After each implementation task, before moving on, the task's diff is reviewed by
+**GitHub Copilot CLI** (installed locally, v1.0.117) as an independent reviewer,
+running read-only:
+
+```sh
+copilot -s --no-ask-user \
+  --allow-tool='shell(git diff:*)' --allow-tool='shell(git show:*)' --allow-tool='shell(git log:*)' \
+  --deny-tool='write' \
+  -p "Review the changes in git diff <BASE_SHA>..HEAD in this repo (a native macOS MySQL/MariaDB client; design in docs/superpowers/specs/2026-12-19-datastudio-design.md). Report only real problems: bugs, crashes, data-loss or SQL-injection risks, threading issues, and departures from the design. For each: file:line, the problem, a concrete failure case. Say 'no issues' if there are none."
+```
+
+Claude verifies each finding against the code, fixes the real ones, and notes
+dismissed ones with a reason in the task's summary. Nothing is pushed for review.
+The plan may wrap this in `scripts/copilot-review.sh <base-sha>`.
+
 ## Testing
 
 - Unit tests (no server): tokenizer, autocomplete context analysis (table of
