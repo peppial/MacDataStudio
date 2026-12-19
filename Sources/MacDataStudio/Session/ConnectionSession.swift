@@ -47,6 +47,10 @@ final class ConnectionSession {
     private(set) var databaseNames: [String] = []
     private(set) var info: ServerInfo?
     private(set) var cancelError: String?
+    /// Database the shared connection is in: the profile's on connect, then the last successful `USE`.
+    private(set) var currentDatabase: String?
+    /// Bumped whenever `schema` changes, so editors know to rebuild their completion engine.
+    private(set) var schemaGeneration = 0
     private var opened: OpenedConnection?
     /// Bumped by every connect and disconnect so an in-flight connect can tell it was superseded.
     private var generation = 0
@@ -69,6 +73,7 @@ final class ConnectionSession {
                                                     sshAccount: "ssh:\(id)")
             guard g == generation else { await o.close(); return }
             opened = o
+            currentDatabase = profile.database.flatMap { $0.isEmpty ? nil : $0 }
             info = await o.connection.info
             try await loadSchema(o.connection)
             guard g == generation else { return } // disconnect() already closed `o`
@@ -85,7 +90,8 @@ final class ConnectionSession {
     func disconnect() {
         generation += 1
         let o = opened
-        opened = nil; info = nil; schema = SchemaSnapshot(); databaseNames = []
+        opened = nil; info = nil; schema = SchemaSnapshot(); databaseNames = []; currentDatabase = nil
+        schemaGeneration += 1
         state = .disconnected
         Task { await o?.close() }
     }
@@ -112,7 +118,11 @@ final class ConnectionSession {
 
     func run(_ sql: String, rowLimit: Int?) async throws -> [StatementResult] {
         guard let c = connection else { throw DBError(code: 2006, sqlState: "HY000", message: "Not connected") }
-        do { return try await c.execute(sql, rowLimit: rowLimit) } catch { fail(error); throw error }
+        do {
+            let r = try await c.execute(sql, rowLimit: rowLimit)
+            if let db = useTarget(sql) { currentDatabase = db }
+            return r
+        } catch { fail(error); throw error }
     }
 
     func cancel() async {
@@ -127,6 +137,7 @@ final class ConnectionSession {
         let snap = try await SchemaLoader.loadSnapshot(c)
         let all = try await SchemaLoader.databases(c).filter { !Self.system.contains($0.lowercased()) }
         schema = snap
+        schemaGeneration += 1
         databaseNames = Array(Set(all).union(snap.databases.keys)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 

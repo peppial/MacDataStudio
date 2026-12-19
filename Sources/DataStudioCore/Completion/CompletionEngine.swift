@@ -222,3 +222,17 @@ public struct CompletionEngine: Sendable {
         return refs
     }
 }
+
+extension CompletionEngine {
+    /// `complete` scoped to the statement at `cursor`, given `statementRanges(sql)` already computed for this text,
+    /// so a keystroke in a long script doesn't rescan all of it. `replaceRange` is in `sql`'s UTF-16 offsets.
+    public func complete(sql: String, cursor: Int, statements: [Range<Int>]) -> CompletionResult {
+        let u = sql.utf16
+        let cursor = min(max(cursor, 0), u.count)
+        let stmt = statementRange(among: statements, at: cursor) ?? cursor..<cursor
+        let lo = min(stmt.lowerBound, cursor), hi = max(stmt.upperBound, cursor)
+        let a = u.index(u.startIndex, offsetBy: lo), b = u.index(a, offsetBy: hi - lo)
+        let r = complete(sql: String(Substring(u[a..<b])), cursor: cursor - lo)
+        return CompletionResult(replaceRange: (r.replaceRange.lowerBound + lo)..<(r.replaceRange.upperBound + lo), items: r.items)
+    }
+}

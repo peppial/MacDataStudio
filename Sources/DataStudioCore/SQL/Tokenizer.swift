@@ -20,12 +20,12 @@ private func isWordChar(_ c: UInt16) -> Bool {
 }
 private func isDigit(_ c: UInt16) -> Bool { c >= 0x30 && c <= 0x39 }
 
-/// Scans one token starting at `i` (always makes progress).
-private func scan(_ u: [UInt16], _ i: Int) -> Token {
+/// Scans one token starting at `i` (always makes progress). `withText: false` leaves `text` empty (hot path for splitting).
+private func scan(_ u: [UInt16], _ i: Int, withText: Bool = true) -> Token {
     let n = u.count
     let c = u[i]
-    func tok(_ kind: TokenKind, _ end: Int, _ terminated: Bool = true, text: String? = nil) -> Token {
-        Token(kind: kind, range: i..<end, text: text ?? str(u[i..<end]), isTerminated: terminated)
+    func tok(_ kind: TokenKind, _ end: Int, _ terminated: Bool = true, text: @autoclosure () -> String? = nil) -> Token {
+        Token(kind: kind, range: i..<end, text: withText ? text() ?? str(u[i..<end]) : "", isTerminated: terminated)
     }
     func at(_ j: Int) -> UInt16 { j < n ? u[j] : 0 }
 
@@ -48,8 +48,7 @@ private func scan(_ u: [UInt16], _ i: Int) -> Token {
         }
         j = min(j, n)
         if c == ch("`") {
-            let inner = str(u[(i + 1)..<(closed ? j - 1 : j)]).replacingOccurrences(of: "``", with: "`")
-            return tok(.quotedIdentifier, j, closed, text: inner)
+            return tok(.quotedIdentifier, j, closed, text: str(u[(i + 1)..<(closed ? j - 1 : j)]).replacingOccurrences(of: "``", with: "`"))
         }
         return tok(.string, j, closed)
     }
@@ -126,11 +125,11 @@ public func statementRanges(_ sql: String) -> [Range<Int>] {
         if a < b { out.append(a..<b) }
     }
     func matchesDelim(_ q: Int) -> Bool {
-        q + delim.count <= n && Array(u[q..<(q + delim.count)]) == delim
+        q + delim.count <= n && u[q..<(q + delim.count)].elementsEqual(delim)
     }
 
     while i < n {
-        let t = scan(u, i)
+        let t = scan(u, i, withText: false)
         let end = t.range.upperBound
         switch t.kind {
         case .whitespace:
@@ -140,7 +139,7 @@ public func statementRanges(_ sql: String) -> [Range<Int>] {
         case .string, .quotedIdentifier, .comment:
             break
         default:
-            if lineStart, t.kind == .word, t.text.lowercased() == "delimiter", at(u, end) <= 0x20, at(u, end) != 0x0A {
+            if lineStart, t.kind == .word, end - i == 9, str(u[i..<end]).lowercased() == "delimiter", at(u, end) <= 0x20, at(u, end) != 0x0A {
                 var e = end
                 while e < n, u[e] != 0x0A { e += 1 }
                 let arg = str(u[end..<e]).split(whereSeparator: { $0.isWhitespace }).first.map { Array($0.utf16) }
@@ -168,6 +167,10 @@ private func at(_ u: [UInt16], _ i: Int) -> UInt16 { i < u.count ? u[i] : 0 }
 
 /// The statement containing `cursor` (a UTF-16 offset): the first range ending at or after it, else the last.
 public func statementRange(in sql: String, at cursor: Int) -> Range<Int> {
-    let r = statementRanges(sql)
-    return r.first(where: { $0.upperBound >= cursor }) ?? r.last ?? cursor..<cursor
+    statementRange(among: statementRanges(sql), at: cursor) ?? cursor..<cursor
+}
+
+/// Same rule over precomputed ranges; nil when there are none.
+public func statementRange(among ranges: [Range<Int>], at cursor: Int) -> Range<Int>? {
+    ranges.first(where: { $0.upperBound >= cursor }) ?? ranges.last
 }

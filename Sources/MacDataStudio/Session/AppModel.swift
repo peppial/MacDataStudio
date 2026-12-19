@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import UniformTypeIdentifiers
 import DataStudioCore
 
 enum WorkspaceTabKind {
@@ -23,14 +24,26 @@ final class AppModel {
     var editing: ConnectionProfile?
     var errorMessage: String?
 
-    private let store = ProfileStore(directory: FileManager.default
-        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacDataStudio"))
+    /// App data root; `DS_APPDATA_DIR` overrides it (tests and smoke runs keep the real one untouched).
+    static let dataDirectory = ProcessInfo.processInfo.environment["DS_APPDATA_DIR"].map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MacDataStudio")
+    private let store = ProfileStore(directory: dataDirectory)
+    private let tabStore = TabStore(directory: dataDirectory.appendingPathComponent("tabs"))
+    private var autosaveTask: Task<Void, Never>?
+    private static let sqlType = UTType(filenameExtension: "sql") ?? .plainText
 
     init() {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
-            MainActor.assumeIsolated { self?.shutdownAll() }
+            MainActor.assumeIsolated { self?.saveTabs(); self?.shutdownAll() }
         }
         do { profiles = try store.load() } catch { errorMessage = "Cannot read connections: \(error.localizedDescription)" }
+        do {
+            for t in try tabStore.load() {
+                let doc = EditorDocument(id: t.id, text: tabStore.text(of: t.id), profileID: t.profileID, database: t.database, fileURL: t.fileURL)
+                doc.autosavedText = doc.text
+                add(editor: doc)
+            }
+        } catch { errorMessage = "Cannot restore tabs: \(error.localizedDescription)" }
     }
 
     func session(for id: UUID) -> ConnectionSession? {
@@ -55,7 +68,10 @@ final class AppModel {
 
     func delete(_ p: ConnectionProfile) {
         sessions.removeValue(forKey: p.id)?.disconnect()
+        // Editor tabs keep their SQL and just lose the connection; table tabs close.
+        for case .editor(let d) in tabs.map(\.kind) where d.profileID == p.id { d.profileID = nil; d.database = nil }
         tabs.removeAll { $0.kind.profileID == p.id }
+        saveTabs()
         if !tabs.contains(where: { $0.id == selectedTab }) { selectedTab = tabs.last?.id }
         Keychain.delete(account: "db:\(p.id.uuidString)")
         Keychain.delete(account: "ssh:\(p.id.uuidString)")
@@ -66,7 +82,71 @@ final class AppModel {
     func shutdownAll() { sessions.values.forEach { $0.shutdown() } }
 
     func newQuery(profileID: UUID, db: String? = nil) {
-        add(WorkspaceTab(kind: .editor(EditorDocument(profileID: profileID, database: db)), title: "Query"))
+        let fallback = profiles.first { $0.id == profileID }?.database.flatMap { $0.isEmpty ? nil : $0 }
+        add(editor: EditorDocument(profileID: profileID, database: db ?? fallback))
+        saveTabs()
+    }
+
+    var selectedEditor: EditorDocument? {
+        guard case .editor(let d)? = tabs.first(where: { $0.id == selectedTab })?.kind else { return nil }
+        return d
+    }
+
+    // MARK: Editor tabs: autosave and files
+
+    /// Debounced 1 s after the last edit.
+    func scheduleAutosave() {
+        autosaveTask?.cancel()
+        autosaveTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { saveTabs() }
+        }
+    }
+
+    /// Writes the index and every editor text that changed since its last autosave.
+    func saveTabs() {
+        autosaveTask?.cancel()
+        var saved: [SavedTab] = []
+        do {
+            for case .editor(let d) in tabs.map(\.kind) {
+                saved.append(SavedTab(id: d.id, profileID: d.profileID, database: d.database, fileURL: d.fileURL))
+                if d.autosavedText != d.text { try tabStore.saveText(d.text, of: d.id); d.autosavedText = d.text }
+            }
+            try tabStore.saveIndex(saved)
+        } catch { errorMessage = "Cannot autosave tabs: \(error.localizedDescription)" }
+    }
+
+    /// ⌘O: a new editor tab on the current tab's connection.
+    func openFile() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.sqlType]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            let cur = selectedEditor
+            add(editor: EditorDocument(text: text, profileID: cur?.profileID, database: cur?.database, fileURL: url))
+            saveTabs()
+        } catch { errorMessage = "Cannot open \(url.lastPathComponent): \(error.localizedDescription)" }
+    }
+
+    /// ⌘S: to the tab's file, asking for one the first time.
+    func saveFile() {
+        guard let i = tabs.firstIndex(where: { $0.id == selectedTab }), case .editor(let doc) = tabs[i].kind else { return }
+        var url = doc.fileURL
+        if url == nil {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [Self.sqlType]
+            panel.nameFieldStringValue = "Query.sql"
+            guard panel.runModal() == .OK else { return }
+            url = panel.url
+        }
+        guard let url else { return }
+        do {
+            try doc.text.write(to: url, atomically: true, encoding: .utf8)
+            doc.fileURL = url
+            tabs[i].title = url.lastPathComponent
+            saveTabs()
+        } catch { errorMessage = "Cannot save \(url.lastPathComponent): \(error.localizedDescription)" }
     }
 
     func openData(profileID: UUID, db: String, table: String) {
@@ -80,6 +160,7 @@ final class AppModel {
     func close(_ tab: WorkspaceTab) {
         tabs.removeAll { $0.id == tab.id }
         if selectedTab == tab.id { selectedTab = tabs.last?.id }
+        if case .editor(let d) = tab.kind { tabStore.delete(d.id); saveTabs() }
     }
 
     private func openOnce(_ kind: WorkspaceTabKind, title: String) {
@@ -87,6 +168,11 @@ final class AppModel {
     }
 
     private func add(_ tab: WorkspaceTab) { tabs.append(tab); selectedTab = tab.id }
+
+    private func add(editor doc: EditorDocument) {
+        doc.app = self
+        add(WorkspaceTab(kind: .editor(doc), title: doc.fileURL?.lastPathComponent ?? "Query"))
+    }
 }
 
 @MainActor extension WorkspaceTabKind {

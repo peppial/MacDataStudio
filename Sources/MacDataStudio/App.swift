@@ -21,6 +21,19 @@ struct MacDataStudioApp: App {
             ContentView()
                 .environment(model)
         }
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Open…") { model.openFile() }.keyboardShortcut("o")
+            }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save") { model.saveFile() }.keyboardShortcut("s").disabled(model.selectedEditor == nil)
+            }
+            CommandMenu("Query") {
+                Button("Run Statement") { Task { await model.selectedEditor?.run(all: false) } }
+                    .keyboardShortcut(.return)
+                Button("Run All") { Task { await model.selectedEditor?.run(all: true) } }
+                    .keyboardShortcut(.return, modifiers: [.command, .shift])
+            }
+        }
     }
 }

@@ -11,7 +11,11 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if !model.tabs.isEmpty { tabBar; Divider() }
                 if let tab = model.tabs.first(where: { $0.id == model.selectedTab }) {
-                    Text(placeholder(tab.kind)).frame(maxWidth: .infinity, maxHeight: .infinity) // Tasks 10 and 13
+                    if case .editor(let doc) = tab.kind {
+                        EditorTabView(doc: doc).id(tab.id)
+                    } else {
+                        Text(placeholder(tab.kind)).frame(maxWidth: .infinity, maxHeight: .infinity) // Task 13
+                    }
                 } else {
                     Text("Select a table or open a new query").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -42,7 +46,7 @@ struct ContentView: View {
 
     private func placeholder(_ k: WorkspaceTabKind) -> String {
         switch k {
-        case .editor: "SQL editor (Task 10)"
+        case .editor: ""
         case .tableData(_, let db, let t): "Data of \(db).\(t) (Task 13)"
         case .structure(_, let db, let t): "Structure of \(db).\(t) (Task 13)"
         }
