@@ -19,6 +19,7 @@ public final class SSHTunnel: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
     private var stderrText = ""
+    private var starting = false, stopRequested = false
 
     /// `extraOptions` (ssh args such as `-o ...`) go just before the destination; meant for tests.
     public init(settings: SSHSettings, remoteHost: String, remotePort: Int, askpassExecutable: URL,
@@ -27,11 +28,17 @@ public final class SSHTunnel: @unchecked Sendable {
         self.askpass = askpassExecutable; self.passwordAccount = passwordAccount; self.extraOptions = extraOptions
     }
 
+    deinit { stop() }
+
     public var isRunning: Bool { lock.withLock { process?.isRunning ?? false } }
 
     /// Starts ssh and returns the local port once it accepts connections.
     public func start() async throws -> Int {
-        guard !isRunning else { throw SSHTunnelError(message: "Tunnel already started") }
+        try lock.withLock {
+            guard process == nil, !starting else { throw SSHTunnelError(message: "Tunnel already started") }
+            starting = true; stopRequested = false
+        }
+        defer { lock.withLock { starting = false } }
         let port = try Self.freePort()
         var args = sshArguments(settings, localPort: port, remoteHost: remoteHost, remotePort: remotePort)
         let dest = args.removeLast()
@@ -57,11 +64,17 @@ public final class SSHTunnel: @unchecked Sendable {
             if d.isEmpty { h.readabilityHandler = nil; return }
             self.lock.withLock { self.stderrText += String(decoding: d, as: UTF8.self) }
         }
-        do { try p.run() } catch { throw SSHTunnelError(message: "Cannot launch ssh: \(error.localizedDescription)") }
-        lock.withLock { process = p }
+        // Publish the process under the lock so a concurrent stop() always sees it.
+        do {
+            try lock.withLock {
+                try p.run()
+                process = p
+            }
+        } catch { throw SSHTunnelError(message: "Cannot launch ssh: \(error.localizedDescription)") }
 
         let deadline = ContinuousClock.now + .seconds(20)
         while ContinuousClock.now < deadline {
+            if lock.withLock({ stopRequested }) { stop(); throw SSHTunnelError(message: "Tunnel stopped while starting") }
             if !p.isRunning {
                 p.waitUntilExit()
                 try? await Task.sleep(for: .milliseconds(100)) // let the handler drain stderr
@@ -78,7 +91,11 @@ public final class SSHTunnel: @unchecked Sendable {
 
     /// Terminates ssh and waits for it to exit. Safe to call repeatedly.
     public func stop() {
-        let p = lock.withLock { () -> Process? in defer { process = nil }; return process }
+        let p = lock.withLock { () -> Process? in
+            if starting { stopRequested = true }
+            defer { process = nil }
+            return process
+        }
         guard let p else { return }
         if p.isRunning { p.terminate() }
         p.waitUntilExit()

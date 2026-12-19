@@ -57,4 +57,17 @@ struct SSHTunnelTests {
         #expect(ContinuousClock.now - start < .seconds(20))
         #expect(!t.isRunning)
     }
+
+    // ProxyCommand=sleep makes ssh hang without any network, so start() is deterministically still pending.
+    @Test(.timeLimit(.minutes(1))) func stopDuringStartAbortsAndSecondStartIsRejected() async throws {
+        let t = tunnel("/nonexistent", ["-o", "ProxyCommand=sleep 60"])
+        let first = Task { try await t.start() }
+        while !t.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+        let e = await #expect(throws: SSHTunnelError.self) { try await t.start() }
+        #expect(e?.message == "Tunnel already started")
+        t.stop()
+        let r = await first.result
+        guard case .failure(let err) = r, err is SSHTunnelError else { Issue.record("start() should throw, got \(r)"); return }
+        #expect(!t.isRunning)
+    }
 }
