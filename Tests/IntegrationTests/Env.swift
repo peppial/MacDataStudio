@@ -10,7 +10,7 @@ enum TestServers {
     static let sshPort = 12222
     static let rootUser = "root", rootPassword = "root", database = "shop"
     static let edUser = "ed", edPassword = "edpass"
-    static let ssh = (host: "127.0.0.1", port: 12222, user: "tunnel", password: "tunnel")
+    static let ssh = (host: host, port: sshPort, user: "tunnel", password: "tunnel")
     // Test-only keys committed in docker/ssh/; the container accepts testKey but not wrongKey.
     static let testKeyPath = dockerPath("ssh/test_key")
     static let wrongKeyPath = dockerPath("ssh/wrong_key")
