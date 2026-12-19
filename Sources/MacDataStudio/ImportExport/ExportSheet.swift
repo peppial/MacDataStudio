@@ -41,7 +41,9 @@ final class ExportJob: Identifiable {
                         Task { @MainActor in self?.rows = n } // one hop per 5000-row batch
                     }
                 case .result(let rs, let nbe):
-                    try await Export.result(rs, format: format, noBackslashEscapes: nbe, to: url)
+                    try await Export.result(rs, format: format, noBackslashEscapes: nbe, to: url) { n in
+                        Task { @MainActor in self?.rows = n }
+                    }
                 }
                 done(nil)
             } catch is CancellationError { done(nil) } catch { done(error) }

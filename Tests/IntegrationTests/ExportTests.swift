@@ -40,3 +40,18 @@ private func residentBytes() -> UInt64 {
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 }
+
+struct ExportResultTests {
+    @Test func resultExportCancels() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("expr-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("r.csv")
+        let rs = ResultSet(columns: [], rows: Array(repeating: [Value.text("x")], count: 20_000), truncated: false)
+        let t = Task { try await Export.result(rs, format: .csv, noBackslashEscapes: false, to: url) }
+        t.cancel()
+        let r = await t.result
+        #expect((try? r.get()) == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    }
+}

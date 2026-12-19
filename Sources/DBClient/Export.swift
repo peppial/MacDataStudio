@@ -20,6 +20,7 @@ public enum Export {
             defer { try? h.close() }
             try await body(h)
             try h.close()
+            try Task.checkCancellation() // a late cancel must not report success
             if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: tmp) } else { try fm.moveItem(at: tmp, to: url) }
         } catch {
             try? fm.removeItem(at: tmp)
@@ -58,11 +59,17 @@ public enum Export {
     }
 
     /// Writes an in-memory result (`table` is nil for ad-hoc queries, so SQL uses `result`).
-    public static func result(_ rs: ResultSet, format: ExportFormat, table: TableRef? = nil, noBackslashEscapes: Bool, to url: URL) async throws {
+    public static func result(_ rs: ResultSet, format: ExportFormat, table: TableRef? = nil, noBackslashEscapes: Bool, to url: URL,
+                              progress: @Sendable (Int) -> Void = { _ in }) async throws {
         try await replacing(url) { h in
             var w = makeWriter(format, output: h, table: table, noBackslashEscapes: noBackslashEscapes)
             try w.begin(columns: rs.columns.map(\.name))
-            try w.write(rs.rows)
+            for start in stride(from: 0, to: rs.rows.count, by: 5000) {
+                try Task.checkCancellation()
+                let end = min(start + 5000, rs.rows.count)
+                try w.write(Array(rs.rows[start..<end]))
+                progress(end)
+            }
             try w.finish()
         }
     }

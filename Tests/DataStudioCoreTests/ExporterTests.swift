@@ -40,6 +40,14 @@ struct ExporterTests {
         let a = try JSONSerialization.jsonObject(with: Data(out.utf8)) as! [[String: Any]]
         #expect(a[0]["k\"1"] as? String == s)
         #expect(a[0]["d"] as? String == "AQID")
+        #expect(!out.contains("\u{2028}"))
+        #expect(try export(.json, ["a"], [[.text("\u{2028}\u{2029}")]]).contains("\\u2028\\u2029"))
+    }
+
+    @Test func jsonDuplicateColumns() throws {
+        let out = try export(.json, ["id", "id", "id"], [[.text("1"), .text("2"), .text("3")]])
+        let a = try JSONSerialization.jsonObject(with: Data(out.utf8)) as! [[String: String]]
+        #expect(a[0] == ["id": "1", "id_2": "2", "id_3": "3"])
     }
 
     @Test func jsonEmpty() throws {

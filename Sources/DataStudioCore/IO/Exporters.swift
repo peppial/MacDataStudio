@@ -58,6 +58,8 @@ struct JSONWriter: RowWriter {
             case "\n": r += "\\n"
             case "\r": r += "\\r"
             case "\t": r += "\\t"
+            case "\u{2028}": r += "\\u2028"
+            case "\u{2029}": r += "\\u2029"
             case _ where u.value < 0x20: r += String(format: "\\u%04x", u.value)
             default: r.unicodeScalars.append(u)
             }
@@ -66,7 +68,11 @@ struct JSONWriter: RowWriter {
     }
 
     mutating func begin(columns: [String]) throws {
-        keys = columns.map(Self.string)
+        var seen: [String: Int] = [:]
+        keys = columns.map { c in // duplicate labels (a.id, b.id) would collide as JSON keys
+            seen[c, default: 0] += 1
+            return Self.string(seen[c]! == 1 ? c : "\(c)_\(seen[c]!)")
+        }
         try out.write(contentsOf: Data("[".utf8))
     }
 
