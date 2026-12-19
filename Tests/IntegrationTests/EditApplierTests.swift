@@ -1,0 +1,67 @@
+import Testing
+import Foundation
+@testable import DBClient
+import DataStudioCore
+
+@Suite(.enabled(if: TestServers.available)) struct EditApplierTests {
+    static let both = [TestServers.mysql, TestServers.mariadb]
+    let users = TableRef(database: "shop", table: "users")
+
+    func insertRow(_ c: DBConnection, _ email: String) async throws -> String {
+        let r = try await c.execute("INSERT INTO shop.users (name, email) VALUES ('t', '\(email)')")
+        guard case .affected(_, let id) = r[0] else { throw DBError(code: 0, sqlState: "", message: "no id") }
+        return String(id)
+    }
+    func names(_ c: DBConnection, _ email: String) async throws -> [String] {
+        let r = try await c.execute("SELECT name FROM shop.users WHERE email = '\(email)'")
+        guard case .rows(let rs) = r[0] else { return [] }
+        return rs.rows.map { if case .text(let s) = $0[0] { return s } else { return "NULL" } }
+    }
+
+    @Test(arguments: both)
+    func batchCommits(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let u = UUID().uuidString, ins = "ins-\(u)", del = "del-\(u)"
+        do {
+            let id = try await insertRow(c, "upd-\(u)"), delId = try await insertRow(c, del)
+            let kinds: [PendingChange] = [.update(key: ["id": .text(id)], set: ["name": .text("new")]),
+                                          .insert(["name": .text("ins"), "email": .text(ins)]),
+                                          .delete(key: ["id": .text(delId)])]
+            try await EditApplier.apply(editStatements(kinds, table: users, noBackslashEscapes: await c.info.noBackslashEscapes), kinds: kinds, on: c)
+            #expect(try await names(c, "upd-\(u)") == ["new"])
+            #expect(try await names(c, ins) == ["ins"])
+            #expect(try await names(c, del) == [])
+        } catch { _ = try? await c.execute("DELETE FROM shop.users WHERE email LIKE '%-\(u)'"); throw error }
+        _ = try await c.execute("DELETE FROM shop.users WHERE email LIKE '%-\(u)'")
+    }
+
+    @Test(arguments: both)
+    func staleRowRollsBack(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config), other = try await DBConnection(config)
+        let u = UUID().uuidString, ins = "ins-\(u)"
+        do {
+            let id = try await insertRow(c, "stale-\(u)")
+            _ = try await other.execute("DELETE FROM shop.users WHERE id = \(id)")
+            let kinds: [PendingChange] = [.update(key: ["id": .text(id)], set: ["name": .text("x")]),
+                                          .insert(["name": .text("ins"), "email": .text(ins)])]
+            do {
+                try await EditApplier.apply(editStatements(kinds, table: users, noBackslashEscapes: false), kinds: kinds, on: c)
+                Issue.record("expected EditConflict")
+            } catch let e as EditConflict { #expect(e.index == 0 && e.affected == 0) }
+            #expect(try await names(c, ins) == [])
+        } catch { _ = try? await c.execute("DELETE FROM shop.users WHERE email LIKE '%-\(u)'"); throw error }
+        _ = try await c.execute("DELETE FROM shop.users WHERE email LIKE '%-\(u)'")
+    }
+
+    @Test(arguments: both)
+    func roundTrip(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let u = UUID().uuidString, email = "rt-\(u)", text = "a\\b'c"
+        let kinds: [PendingChange] = [.insert(["name": .text(text), "email": .text(email)])]
+        do {
+            try await EditApplier.apply(editStatements(kinds, table: users, noBackslashEscapes: await c.info.noBackslashEscapes), kinds: kinds, on: c)
+            #expect(try await names(c, email) == [text])
+        } catch { _ = try? await c.execute("DELETE FROM shop.users WHERE email = '\(email)'"); throw error }
+        _ = try await c.execute("DELETE FROM shop.users WHERE email = '\(email)'")
+    }
+}
