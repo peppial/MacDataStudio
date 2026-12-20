@@ -8,7 +8,7 @@ MacDataStudio is a free, native macOS database tool for MySQL and MariaDB only. 
 - **SSH tunnels:** per connection, through the system `/usr/bin/ssh`. Honors `~/.ssh/config`, the agent, jump hosts and your keys.
 - **Schema browser:** connections, databases, tables and views in the sidebar, with refresh.
 - **SQL editor with autocomplete:** context-aware suggestions for tables, columns, aliases, functions and keywords, matched to the connected server flavor. Run the statement under the cursor, the selection or the whole script. Cancel a running query. Multiple tabs per connection.
-- **Results grid:** one tab per result set, NULLs shown distinctly, copy rows, and a row limit with a "fetch all" action.
+- **Results grid:** one tab per result set, NULLs shown distinctly, copy a cell (context menu) or rows (⌘C), and a row limit with a "fetch all" action.
 - **Browse table data:** paged table view, sort by column header, and a WHERE filter.
 - **Edit in the grid:** edit, add and delete rows. Changes stay pending until you Submit. A preview shows the exact SQL, and Submit runs it in one transaction. Editing needs a primary key or a unique NOT NULL key.
 - **Table structure (read-only):** columns, indexes, foreign keys and `SHOW CREATE TABLE` DDL.
@@ -66,7 +66,6 @@ The integration tests skip automatically when Docker is not running. Stop the co
 ## Known limits
 
 - Last writer wins on non-key columns: a submitted edit overwrites whatever another client changed in the meantime.
-- No single-cell copy; only whole rows are copied.
 - OpenSSL comes from Homebrew and is built for a newer macOS than the minimum; the app itself sets macOS 14 as its minimum OS.
 
 ## License

@@ -23,6 +23,12 @@ import Foundation
         #expect(out == "a\tb\n\t\n\"x\ty\"\t\"say \"\"hi\"\"\"\n\"l1\nl2\"\t0xDEAD\n")
     }
 
+    @Test func cellCopy() {
+        #expect(copyText(.null) == "")
+        #expect(copyText(.text("x\ty \"q\"\nz")) == "x\ty \"q\"\nz")
+        #expect(copyText(.bytes(Data(repeating: 0xAB, count: 20))) == "0x" + String(repeating: "AB", count: 20))
+    }
+
     @Test func rerunConfirmation() {
         #expect(!rerunNeedsConfirmation("SELECT 1"))
         #expect(!rerunNeedsConfirmation("-- c\n/* x */ select 1"))

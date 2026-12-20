@@ -22,7 +22,7 @@ struct ResultGridView: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.usesAlternatingRowBackgroundColors = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.copyHandler = { [weak c] in c?.copy() }
+        table.copyHandler = { [weak c] in c?.copyRows() }
         table.endEditingHandler = { [weak c] in c?.endEditing(row: $0, position: $1) }
         table.rowHeight = ceil(Coordinator.font.boundingRectForFont.height) + 4
         for (i, m) in result.columns.enumerated() {
@@ -39,11 +39,9 @@ struct ResultGridView: NSViewRepresentable {
                 table.setIndicatorImage(NSImage(named: sort.ascending ? "NSAscendingSortIndicator" : "NSDescendingSortIndicator"), in: col)
             }
         }
-        if editing != nil {
-            let menu = NSMenu()
-            menu.delegate = c
-            table.menu = menu
-        }
+        let menu = NSMenu()
+        menu.delegate = c
+        table.menu = menu
         c.table = table
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -108,7 +106,7 @@ struct ResultGridView: NSViewRepresentable {
             }
         }
 
-        func copy() {
+        @objc func copyRows() {
             guard let table, !table.selectedRowIndexes.isEmpty else { return }
             let rows = table.selectedRowIndexes.map { r in result.columns.indices.map { value(r, $0) ?? .null } }
             NSPasteboard.general.clearContents()
@@ -176,8 +174,17 @@ struct ResultGridView: NSViewRepresentable {
 
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
-            guard let table, let editing else { return }
+            menu.autoenablesItems = false
+            guard let table else { return }
             let row = table.clickedRow, col = dataColumn(table.clickedColumn)
+            let copyValue = menu.addItem(withTitle: "Copy Value", action: #selector(copyValue), keyEquivalent: "")
+            copyValue.target = self
+            copyValue.isEnabled = row >= 0 && col != nil
+            let copyRows = menu.addItem(withTitle: "Copy Rows", action: #selector(copyRows), keyEquivalent: "")
+            copyRows.target = self
+            copyRows.isEnabled = !table.selectedRowIndexes.isEmpty
+            guard let editing else { return }
+            menu.addItem(.separator())
             let item = menu.addItem(withTitle: "Set NULL", action: #selector(setNull), keyEquivalent: "")
             item.target = self
             item.isEnabled = row >= 0 && col.map { !result.columns[$0].isBinary } == true && editing.edits.state(row: row) != .deleted
@@ -185,7 +192,12 @@ struct ResultGridView: NSViewRepresentable {
             let del = menu.addItem(withTitle: "Delete Rows", action: #selector(deleteRows), keyEquivalent: "")
             del.target = self
             del.isEnabled = row >= 0
-            menu.autoenablesItems = false
+        }
+
+        @objc private func copyValue() {
+            guard let table, table.clickedRow >= 0, let col = dataColumn(table.clickedColumn) else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(copyText(value(table.clickedRow, col) ?? .null), forType: .string)
         }
 
         @objc private func setNull() {

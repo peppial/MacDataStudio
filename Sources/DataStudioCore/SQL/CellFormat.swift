@@ -22,6 +22,15 @@ public func tooltipText(_ s: String, max: Int = 1000) -> String {
     s.count > max ? String(s.prefix(max)) + "…" : s
 }
 
+/// One cell's raw value for the clipboard: NULL is empty, text unquoted, bytes as full hex.
+public func copyText(_ v: Value) -> String {
+    switch v {
+    case .null: ""
+    case .text(let s): s
+    case .bytes(let d): "0x" + hex(d)
+    }
+}
+
 /// Header row plus rows, tab separated; NULL is empty, awkward fields are quoted CSV-style.
 public func tsv(columns: [String], rows: [[Value]]) -> String {
     func field(_ s: String) -> String {
