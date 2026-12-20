@@ -18,9 +18,11 @@ $(git log --oneline "$BASE"..HEAD)
 $(git diff -U10 "$BASE"..HEAD)"
 
 KEY=${FOUNDRY_API_KEY:-$(security find-generic-password -s foundry-api-key -w 2>/dev/null || launchctl getenv FOUNDRY_API_KEY 2>/dev/null || true)}
-if [ -n "$KEY" ]; then AUTH=(-H @<(printf 'api-key: %s' "$KEY")) # via fd, so the key is not in `ps`
-else AUTH=(-H @<(printf 'Authorization: Bearer %s' "$(az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv)"))
+HDR=$(mktemp) && chmod 600 "$HDR" && trap 'rm -f "$HDR"' EXIT # header in a private file, so the key is not in `ps`
+if [ -n "$KEY" ]; then printf 'api-key: %s\n' "$KEY" > "$HDR"
+else printf 'Authorization: Bearer %s\n' "$(az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv)" > "$HDR"
 fi
+AUTH=(-H @"$HDR")
 
 jq -n --arg m "$MODEL" --arg p "$PROMPT" '{model: $m, messages: [{role: "user", content: $p}]}' |
   curl -sS -m 600 "${AUTH[@]}" -H "Content-Type: application/json" -d @- "$ENDPOINT/openai/v1/chat/completions" |
