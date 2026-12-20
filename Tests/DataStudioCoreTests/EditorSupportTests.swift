@@ -15,6 +15,23 @@ private func slices(_ s: String, _ rs: [Range<Int>]) -> [String] {
         #expect(slices("-- c\nSELECT 3", runnableStatementRanges("-- c\nSELECT 3")) == ["-- c\nSELECT 3"])
     }
 
+    @Test func runnableKeepsVersionComments() {
+        let dump = """
+        -- MySQL dump 10.13
+        /*!40101 SET NAMES utf8mb4 */;
+        /*!40014 SET FOREIGN_KEY_CHECKS=0 */;
+        /*M!100616 SET NOTE_VERBOSITY=0 */;
+        CREATE TABLE t (id INT);
+        /*!50001 CREATE VIEW v AS SELECT 1 */;
+        -- Dump completed
+
+        """
+        let got = slices(dump, runnableStatementRanges(dump))
+        #expect(got.count == 5)
+        #expect(got.allSatisfy { !$0.contains("Dump completed") })
+        #expect(got[0].hasSuffix("/*!40101 SET NAMES utf8mb4 */"))
+    }
+
     @Test func runAtCaret() {
         func run(_ s: String, _ caret: Int) -> String? {
             runStatementRange(among: runnableStatementRanges(s), at: caret).map { slices(s, [$0])[0] }

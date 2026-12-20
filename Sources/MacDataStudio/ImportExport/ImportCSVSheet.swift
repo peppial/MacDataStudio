@@ -13,7 +13,7 @@ final class ImportJob: Identifiable {
     var stage = Stage.options
     var delimiter: Character = ","
     var hasHeader = true
-    var emptyIsNull = false
+    var emptyIsNull = true
     var nullToken = "\\N"
     var problem: String?
     private(set) var csvColumns: [String] = []

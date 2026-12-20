@@ -101,8 +101,7 @@ struct ConnectionEditorView: View {
     }
 
     private func save() {
-        model.save(finalProfile(), dbPassword: password, sshPassword: useSSH ? sshPassword : "")
-        dismiss()
+        if model.save(finalProfile(), dbPassword: password, sshPassword: useSSH ? sshPassword : "") { dismiss() }
     }
 
     /// Never writes the Keychain: typed DB password, else the stored one.

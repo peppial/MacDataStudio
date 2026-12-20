@@ -41,8 +41,9 @@ public final class SSHTunnel: @unchecked Sendable {
         defer { lock.withLock { starting = false } }
         let port = try Self.freePort()
         var args = sshArguments(settings, localPort: port, remoteHost: remoteHost, remotePort: remotePort)
-        let dest = args.removeLast()
-        args += extraOptions + [dest]
+        let dest = Array(args.suffix(2)) // "--", destination
+        args.removeLast(2)
+        args += extraOptions + dest
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -52,6 +53,8 @@ public final class SSHTunnel: @unchecked Sendable {
         env["SSH_ASKPASS_REQUIRE"] = "force"
         env["DS_ASKPASS"] = "1"
         env["DS_SSH_ACCOUNT"] = passwordAccount ?? ""
+        env["DS_SSH_USER"] = settings.user
+        env["DS_SSH_HOST"] = settings.host
         p.environment = env
         let err = Pipe()
         p.standardError = err
@@ -72,7 +75,7 @@ public final class SSHTunnel: @unchecked Sendable {
             }
         } catch { throw SSHTunnelError(message: "Cannot launch ssh: \(error.localizedDescription)") }
 
-        let deadline = ContinuousClock.now + .seconds(20)
+        let deadline = ContinuousClock.now + .seconds(120)
         while ContinuousClock.now < deadline {
             if lock.withLock({ stopRequested }) { stop(); throw SSHTunnelError(message: "Tunnel stopped while starting") }
             if !p.isRunning {
@@ -86,7 +89,7 @@ public final class SSHTunnel: @unchecked Sendable {
             do { try await Task.sleep(for: .milliseconds(100)) } catch { stop(); throw error }
         }
         stop()
-        throw SSHTunnelError(message: "Timed out after 20 s waiting for the SSH tunnel")
+        throw SSHTunnelError(message: "Timed out after 120 s waiting for the SSH tunnel")
     }
 
     /// Terminates ssh and waits for it to exit. Safe to call repeatedly.

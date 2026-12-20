@@ -18,8 +18,8 @@ $(git log --oneline "$BASE"..HEAD)
 $(git diff -U10 "$BASE"..HEAD)"
 
 KEY=${FOUNDRY_API_KEY:-$(security find-generic-password -s foundry-api-key -w 2>/dev/null || launchctl getenv FOUNDRY_API_KEY 2>/dev/null || true)}
-if [ -n "$KEY" ]; then AUTH=(-H "api-key: $KEY")
-else AUTH=(-H "Authorization: Bearer $(az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv)")
+if [ -n "$KEY" ]; then AUTH=(-H @<(printf 'api-key: %s' "$KEY")) # via fd, so the key is not in `ps`
+else AUTH=(-H @<(printf 'Authorization: Bearer %s' "$(az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv)"))
 fi
 
 jq -n --arg m "$MODEL" --arg p "$PROMPT" '{model: $m, messages: [{role: "user", content: $p}]}' |

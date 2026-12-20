@@ -69,7 +69,9 @@ public actor DBConnection {
         mysql_options(db, MYSQL_OPT_SSL_ENFORCE, &enforce)
         mysql_options(db, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, &verify)
         // Client cert/key also apply to `.required` (mutual TLS without verifying the server).
-        if c.ssl != .off { mysql_ssl_set(db, c.keyPath, c.certPath, c.caPath, nil, nil) }
+        // verifyCA without a CA file: use the system bundle that ships with macOS (no Homebrew trust store on a clean machine).
+        let ca = c.ssl == .verifyCA && (c.caPath ?? "").isEmpty ? "/etc/ssl/cert.pem" : c.caPath
+        if c.ssl != .off { mysql_ssl_set(db, c.keyPath, c.certPath, ca, nil, nil) }
         let flags = UInt(CLIENT_FOUND_ROWS) | UInt(CLIENT_MULTI_RESULTS)
         guard mysql_real_connect(db, c.host, c.user, c.password, c.database, UInt32(c.port), nil, flags) != nil else {
             throw Self.error(db)
@@ -124,10 +126,15 @@ public actor DBConnection {
         }
         let columns = Self.columns(res)
         var batch: [[Value]] = []
+        var pendingBytes = 0
         batch.reserveCapacity(batchSize)
         while let row = mysql_fetch_row(res) {
             batch.append(Self.values(row, res, columns))
-            if batch.count >= batchSize {
+            let lengths = mysql_fetch_lengths(res)!
+            for i in columns.indices { pendingBytes += Int(lengths[i]) }
+            // Also flush on size: rows of large BLOBs would otherwise pile up to batchSize rows of memory.
+            if batch.count >= batchSize || pendingBytes >= 8 << 20 {
+                pendingBytes = 0
                 do { try onBatch(columns, batch) } catch { cancelAndFree(res); throw error }
                 batch.removeAll(keepingCapacity: true)
             }

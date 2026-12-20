@@ -1,10 +1,11 @@
 import Foundation
 
 /// `statementRanges` minus those holding only whitespace and comments (nothing to send to the server).
+/// Version comments (`/*!40101 ... */`, `/*M!100616 ... */`) are executable, so they count.
 public func runnableStatementRanges(_ sql: String) -> [Range<Int>] {
     let u = Array(sql.utf16)
     return statementRanges(sql).filter { r in
-        tokenize(String(decoding: u[r], as: UTF16.self)).contains { $0.kind != .whitespace && $0.kind != .comment }
+        tokenize(String(decoding: u[r], as: UTF16.self)).contains { $0.kind != .whitespace && ($0.kind != .comment || $0.text.hasPrefix("/*!") || $0.text.hasPrefix("/*M!")) }
     }
 }
 

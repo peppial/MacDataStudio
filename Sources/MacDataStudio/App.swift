@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Entry point: when launched by ssh as its askpass helper, answer the prompt and exit before SwiftUI starts.
 @main
@@ -11,7 +12,16 @@ enum Main {
     }
 }
 
+/// Vetoes quitting while a table tab has unsubmitted edits; willTerminate still does the shutdown.
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var confirmQuit: (() -> Bool)?
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        (Self.confirmQuit?() ?? true) ? .terminateNow : .terminateCancel
+    }
+}
+
 struct MacDataStudioApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     // CLT has no SwiftUIMacros plugin, so @State is spelled out.
     private let state = State(initialValue: AppModel())
     private var model: AppModel { state.wrappedValue }

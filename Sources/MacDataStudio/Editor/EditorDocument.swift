@@ -67,6 +67,8 @@ final class EditorDocument {
                 }
                 if let db = useTarget(sql) { database = db; app?.scheduleAutosave() }
                 ddl = ddl || isDDL(sql)
+            } catch let e as DBError where e.code == 1065 {
+                continue // ER_EMPTY_QUERY: a version comment this server ignores
             } catch {
                 positions.append(0)
                 results.append(.error(sql: sql, error as? DBError ?? DBError(code: 0, sqlState: "", message: error.localizedDescription)))

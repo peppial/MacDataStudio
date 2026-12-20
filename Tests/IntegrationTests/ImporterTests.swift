@@ -74,4 +74,29 @@ import DataStudioCore
         #expect(try await count(c, t) == 1)
         _ = try await c.execute("DROP TABLE shop.\(t)")
     }
+
+    @Test(arguments: both)
+    func scriptSkipsIgnoredVersionComments(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let n = try await Importer.runScript("/*!40101 SET @x=1 */;\n/*!99999 SELECT 1 */;\n", on: c) { _, _ in }
+        #expect(n == 2)
+        guard case .rows(let rs) = try await c.execute("SELECT @x")[0] else { Issue.record("no rows"); return }
+        #expect(rs.rows[0][0] == .text("1"))
+    }
+
+    @Test(arguments: both)
+    func csvRoundTripKeepsNullAndEmpty(config: ConnectConfig) async throws {
+        let c = try await DBConnection(config)
+        let src = scratch("rt"), dst = scratch("rt")
+        for t in [src, dst] { _ = try await c.execute("CREATE TABLE shop.\(t) (id INT NOT NULL, v VARCHAR(20) NULL)") }
+        _ = try await c.execute("INSERT INTO shop.\(src) VALUES (1, NULL), (2, ''), (3, 'x')")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rt-\(UUID().uuidString).csv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try await Export.table(config: config, table: TableRef(database: "shop", table: src), format: .csv, to: url) { _ in }
+        let r = try CSVReader(url: url, options: CSVOptions(emptyIsNull: true))
+        _ = try await Importer.importCSV(r, into: TableRef(database: "shop", table: dst), mapping: [0: "id", 1: "v"], on: c) { _ in }
+        guard case .rows(let rs) = try await c.execute("SELECT v FROM shop.\(dst) ORDER BY id")[0] else { Issue.record("no rows"); return }
+        #expect(rs.rows.map { $0[0] } == [.null, .text(""), .text("x")])
+        _ = try await c.execute("DROP TABLE shop.\(src), shop.\(dst)")
+    }
 }

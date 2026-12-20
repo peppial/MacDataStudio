@@ -41,6 +41,7 @@ final class AppModel {
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveTabs(); self?.shutdownAll() }
         }
+        AppDelegate.confirmQuit = { [weak self] in self?.confirmDiscard(where: { _ in true }) ?? true }
         do { profiles = try store.load() } catch { errorMessage = "Cannot read connections: \(error.localizedDescription)" }
         do {
             for t in try tabStore.load() {
@@ -59,8 +60,22 @@ final class AppModel {
         return s
     }
 
-    /// Empty password fields leave the stored secret alone.
-    func save(_ p: ConnectionProfile, dbPassword: String, sshPassword: String) {
+    /// True if no matching tab has pending grid edits, or the user agrees to discard them.
+    func confirmDiscard(where match: (WorkspaceTab) -> Bool) -> Bool {
+        guard tabs.contains(where: { match($0) && (tabStates[$0.id] as? TableDataModel)?.hasChanges == true }) else { return true }
+        let a = NSAlert()
+        a.messageText = "Discard unsaved changes?"
+        a.informativeText = "Pending grid edits have not been submitted."
+        a.addButton(withTitle: "Discard")
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Empty password fields leave the stored secret alone. Returns false if the user cancelled.
+    @discardableResult
+    func save(_ p: ConnectionProfile, dbPassword: String, sshPassword: String) -> Bool {
+        // Saving rebuilds the profile's tab state, so pending edits would be lost.
+        guard confirmDiscard(where: { $0.kind.profileID == p.id }) else { return false }
         do {
             if !dbPassword.isEmpty { try Keychain.set(dbPassword, account: "db:\(p.id.uuidString)") }
             if !sshPassword.isEmpty { try Keychain.set(sshPassword, account: "ssh:\(p.id.uuidString)") }
@@ -70,9 +85,17 @@ final class AppModel {
         // The session holds an immutable profile copy; drop it so the next connect uses the edit.
         sessions.removeValue(forKey: p.id)?.disconnect()
         for t in tabs where t.kind.profileID == p.id { tabStates[t.id] = nil } // they hold the old session
+        return true
     }
 
     func delete(_ p: ConnectionProfile) {
+        let a = NSAlert()
+        a.messageText = "Delete profile \(p.name)?"
+        a.informativeText = "Its saved password is removed from the Keychain."
+        a.addButton(withTitle: "Delete").hasDestructiveAction = true
+        a.addButton(withTitle: "Cancel")
+        guard a.runModal() == .alertFirstButtonReturn,
+              confirmDiscard(where: { $0.kind.profileID == p.id }) else { return }
         sessions.removeValue(forKey: p.id)?.disconnect()
         // Editor tabs keep their SQL and just lose the connection; table tabs close.
         for case .editor(let d) in tabs.map(\.kind) where d.profileID == p.id { d.profileID = nil; d.database = nil }
@@ -172,6 +195,7 @@ final class AppModel {
     }
 
     func close(_ tab: WorkspaceTab) {
+        guard confirmDiscard(where: { $0.id == tab.id }) else { return }
         tabs.removeAll { $0.id == tab.id }
         tabStates[tab.id] = nil
         if selectedTab == tab.id { selectedTab = tabs.last?.id }

@@ -8,7 +8,8 @@ import DataStudioCore
         if prompt.contains("(yes/no") {
             return ask(message: prompt, field: false, ok: "Connect").map { _ in out("yes") } ?? 1
         }
-        if prompt.contains("password:"), !account.isEmpty, let pw = Keychain.get(account: account) {
+        let env = ProcessInfo.processInfo.environment
+        if isPasswordPrompt(prompt, user: env["DS_SSH_USER"] ?? "", host: env["DS_SSH_HOST"] ?? ""), !account.isEmpty, let pw = Keychain.get(account: account) {
             return out(pw)
         }
         return ask(message: prompt, field: true, ok: "OK").map(out) ?? 1

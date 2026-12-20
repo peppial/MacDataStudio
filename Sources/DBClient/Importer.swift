@@ -73,7 +73,9 @@ public enum Importer {
         for (i, r) in ranges.enumerated() {
             try Task.checkCancellation()
             let stmt = String(decoding: u[r], as: UTF16.self)
-            do { _ = try await conn.execute(stmt) }
+            // rowLimit 1: a SELECT in a script must not buffer its whole result.
+            do { _ = try await conn.execute(stmt, rowLimit: 1) }
+            catch let e as DBError where e.code == 1065 { /* ER_EMPTY_QUERY: a version comment this server ignores */ }
             catch let e as DBError { throw ScriptError(index: i, statement: stmt, underlying: e) }
             progress(i + 1, ranges.count)
         }
