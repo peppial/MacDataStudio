@@ -2,6 +2,8 @@ import SwiftUI
 import AppKit
 import DBClient
 import DataStudioCore
+import os
+let dbgLog = Logger(subsystem: "com.peppial.MacDataStudio", category: "griddebug") // TEMP
 
 /// Grid over an NSTableView: read-only, or editable when given `editing`. Built once per result; the owner gives it
 /// a new `.id` to show another one (or to redraw after changing `editing` itself, e.g. Revert).
@@ -33,6 +35,7 @@ struct ResultGridView: NSViewRepresentable {
             col.resizingMask = .userResizingMask
             let cell = NSTextFieldCell()
             cell.font = Coordinator.font; cell.lineBreakMode = .byTruncatingTail; cell.usesSingleLineMode = true
+            cell.isEditable = editing != nil // a new NSTextFieldCell is not editable: editColumn (double-click) is then a no-op
             col.dataCell = cell
             table.addTableColumn(col)
             if let sort, sort.column == m.name {
@@ -129,6 +132,8 @@ struct ResultGridView: NSViewRepresentable {
 
         /// Binary cells, deleted rows and multi-line text (the single-line field would mangle it) are not editable.
         func tableView(_ t: NSTableView, shouldEdit col: NSTableColumn?, row: Int) -> Bool {
+            let i = col.flatMap { Int($0.identifier.rawValue) } ?? -1
+            dbgLog.notice("shouldEdit row \(row) col \(i) name \(i >= 0 ? self.result.columns[i].name : "-") type \(i >= 0 ? self.result.columns[i].typeName : "-") binary \(i >= 0 ? self.result.columns[i].isBinary : false) value \(String(describing: i >= 0 ? self.value(row, i) : nil)) editingNil \(self.editing == nil) state \(String(describing: self.editing?.edits.state(row: row)))")
             guard let editing, let col, let i = Int(col.identifier.rawValue), !result.columns[i].isBinary,
                   editing.edits.state(row: row) != .deleted else { return false }
             if case .text(let s)? = value(row, i), s.contains(where: \.isNewline) { return false }
@@ -234,7 +239,14 @@ final class GridTableView: NSTableView {
     var endEditingHandler: ((Int, Int) -> Void)?
     @objc func copy(_ sender: Any?) { copyHandler?() }
 
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        dbgLog.notice("mouseDown clicks \(event.clickCount) row \(self.row(at: p)) col \(self.column(at: p))")
+        super.mouseDown(with: event)
+    }
+
     override func editColumn(_ column: Int, row: Int, with event: NSEvent?, select: Bool) {
+        dbgLog.notice("editColumn \(column) row \(row) cellEditable \(self.preparedCell(atColumn: column, row: row)?.isEditable ?? false)")
         (delegate as? ResultGridView.Coordinator)?.beginEditing(row: row, position: column)
         super.editColumn(column, row: row, with: event, select: select)
     }

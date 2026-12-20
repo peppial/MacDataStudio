@@ -29,7 +29,8 @@ scripts/build-deps.sh && scripts/bundle.sh
 ```
 
 - `build-deps.sh` builds a static MariaDB Connector/C 3.4.12 into `vendor/`. It runs once and is skipped afterwards.
-- `bundle.sh` builds the release binary, assembles `MacDataStudio.app` and ad-hoc signs it.
+- `bundle.sh` builds the release binary, assembles `MacDataStudio.app` and signs it with the `MacDataStudio Dev` identity, or ad hoc if there is none.
+- `make-signing-cert.sh` (run once) creates that self-signed identity in your login keychain. With it the app keeps one identity across rebuilds, so the Keychain's "Always Allow" answer sticks. Ad-hoc builds ask again after every rebuild.
 
 The app ends up at `build/MacDataStudio.app`. Open it with `open build/MacDataStudio.app`, or drag it to `/Applications`.
 

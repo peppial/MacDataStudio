@@ -111,9 +111,9 @@ final class AppModel {
 
     func shutdownAll() { sessions.values.forEach { $0.shutdown() } }
 
-    func newQuery(profileID: UUID, db: String? = nil) {
+    func newQuery(profileID: UUID, db: String? = nil, text: String = "") {
         let fallback = profiles.first { $0.id == profileID }?.database.flatMap { $0.isEmpty ? nil : $0 }
-        add(editor: EditorDocument(profileID: profileID, database: db ?? fallback))
+        add(editor: EditorDocument(text: text, profileID: profileID, database: db ?? fallback))
         saveTabs()
     }
 
