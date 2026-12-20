@@ -1,0 +1,32 @@
+name: datastudio-test
+services:
+  mysql:
+    image: mysql:8.4
+    ports: ["127.0.0.1:13306:3306"]
+    environment: {MYSQL_ROOT_PASSWORD: root, MYSQL_DATABASE: shop}
+    volumes: ["./init/mysql.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -uroot -proot -h127.0.0.1 shop -e 'select count(*) from big' | grep -q 200000"]
+      interval: 3s
+      retries: 60
+  mariadb:
+    image: mariadb:11.4
+    ports: ["127.0.0.1:13307:3306"]
+    environment: {MARIADB_ROOT_PASSWORD: root, MARIADB_DATABASE: shop}
+    volumes: ["./init/mariadb.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb -uroot -proot -h127.0.0.1 shop -e 'select count(*) from big' | grep -q 200000"]
+      interval: 3s
+      retries: 60
+  ssh:
+    image: lscr.io/linuxserver/openssh-server
+    ports: ["127.0.0.1:12222:2222"]
+    environment:
+      PASSWORD_ACCESS: "true"
+      USER_NAME: tunnel
+      USER_PASSWORD: tunnel
+      # Test-only keys committed in docker/ssh/ for this local container; never use elsewhere.
+      PUBLIC_KEY_FILE: /test_key.pub
+      DOCKER_MODS: linuxserver/mods:openssh-server-ssh-tunnel
+    volumes: ["./ssh/test_key.pub:/test_key.pub:ro"]
+    depends_on: [mysql, mariadb]

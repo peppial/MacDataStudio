@@ -1,4 +1,4 @@
-# DataStudio — design
+# MacDataStudio — design
 
 Date: 2026-12-19
 Status: draft, awaiting approval
@@ -91,7 +91,7 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
   and for grids (NSTableView-based)** — SwiftUI's Table/TextEditor are too slow/limited.
 - Minimum macOS 14 (builder's call; dev machine runs macOS 27).
 - The dev machine has **Command Line Tools only, no Xcode**. Build with Swift Package
-  Manager; a script assembles, ad-hoc signs and launches `DataStudio.app`.
+  Manager; a script assembles, ad-hoc signs and launches `MacDataStudio.app`.
   Homebrew and Docker are available; `cmake` is not installed yet.
 - Free; distributed as a downloadable `.app` (notarization out of scope for v1).
 - Repo: https://github.com/peppial/DataStudio.git (main branch).
@@ -155,19 +155,14 @@ search; visual EXPLAIN; user/privilege management; full-database dumps (use
 ## Review process (decided with the user)
 
 After each implementation task, before moving on, the task's diff is reviewed by
-**GitHub Copilot CLI** (installed locally, v1.0.117) as an independent reviewer,
-running read-only:
-
-```sh
-copilot -s --no-ask-user \
-  --allow-tool='shell(git diff:*)' --allow-tool='shell(git show:*)' --allow-tool='shell(git log:*)' \
-  --deny-tool='write' \
-  -p "Review the changes in git diff <BASE_SHA>..HEAD in this repo (a native macOS MySQL/MariaDB client; design in docs/superpowers/specs/2026-12-19-datastudio-design.md). Report only real problems: bugs, crashes, data-loss or SQL-injection risks, threading issues, and departures from the design. For each: file:line, the problem, a concrete failure case. Say 'no issues' if there are none."
-```
+two independent reviewers: a model in the user's **Azure AI Foundry** project (Matura-proj,
+deployment `gpt-5.6-terra`), via `scripts/foundry-review.sh <base-sha>`. The API key
+is read from the macOS Keychain item `foundry-api-key` (or `FOUNDRY_API_KEY`).
+GitHub Copilot CLI (`scripts/copilot-review.sh <base-sha>`) also reviews every task;
+from Task 13 on, both run and both outputs are adjudicated.
 
 Claude verifies each finding against the code, fixes the real ones, and notes
 dismissed ones with a reason in the task's summary. Nothing is pushed for review.
-The plan may wrap this in `scripts/copilot-review.sh <base-sha>`.
 
 ## Testing
 
